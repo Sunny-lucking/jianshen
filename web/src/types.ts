@@ -176,6 +176,8 @@ export interface Achievement {
   desc: string;
   unlocked: boolean;
   unlockedAt: string | null;
+  /** 成就进度（未解锁时展示进度条与 current/target） */
+  progress?: { current: number; target: number };
 }
 
 export interface StatsSummary {

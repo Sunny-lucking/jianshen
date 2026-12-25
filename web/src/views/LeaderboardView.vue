@@ -60,6 +60,18 @@ const rookieCreatedText = computed(() => {
   return c ? formatDateCN(c) : '—';
 });
 
+/** 前三名领奖台：上榜 ≥3 人时展示（第 1 名居中最高，2 / 3 名两侧） */
+const podium = computed(() => {
+  const list = data.value?.list || [];
+  if (list.length < 3 || list[0].rank !== 1) return null;
+  return { first: list[0], second: list[1], third: list[2] };
+});
+/** 领奖台之外剩余的名次（避免前三名在列表里重复出现） */
+const restList = computed(() => {
+  const list = data.value?.list || [];
+  return podium.value ? list.slice(3) : list;
+});
+
 async function load() {
   if (!auth.user) {
     data.value = null;
@@ -102,11 +114,6 @@ watch(
           <h1 class="page-title">排行榜</h1>
           <p class="page-desc">全站公开榜：周榜 / 连续榜 / 总榜 / 同目标榜 / 新星榜；只统计正式打卡，补卡不上榜；排行榜需要登录。</p>
         </div>
-        <div class="seg">
-          <button v-for="b in BOARDS" :key="b.key" type="button" :class="{ on: board === b.key }" @click="switchBoard(b.key)">
-            {{ b.label }}
-          </button>
-        </div>
       </div>
 
       <div v-if="!auth.user" class="empty-login card">
@@ -117,6 +124,22 @@ watch(
       </div>
 
       <template v-else>
+        <!-- 5 个榜单 Tab：吸顶横向滑动 -->
+        <div class="board-tabs">
+          <div class="seg board-seg" role="tablist" aria-label="榜单类型">
+            <button
+              v-for="b in BOARDS"
+              :key="b.key"
+              type="button"
+              role="tab"
+              :aria-selected="board === b.key"
+              :class="{ on: board === b.key }"
+              @click="switchBoard(b.key)"
+            >
+              {{ b.label }}
+            </button>
+          </div>
+        </div>
         <!-- 同目标榜：展示我的当前目标 + 去改目标入口 -->
         <div v-if="board === 'goal' && data?.goal" class="card board-note">
           <span class="note-ic"><AppIcon name="flag" :size="16" /></span>
@@ -153,34 +176,60 @@ watch(
         <div v-if="loading && !data" class="skeleton" style="height: 420px" />
 
         <div v-else-if="data" class="board-grid">
-          <!-- 榜单列表 -->
+          <!-- 榜单列表：前三名领奖台 + 其余名次 -->
           <section class="card list-card">
-            <div class="list-head">
-              <span class="col-head">名次</span>
-              <span class="col-head grow">用户</span>
-              <span class="col-head">{{ board === 'streak' ? '当前连续' : board === 'week' || board === 'goal' ? '本周打卡' : '累计打卡' }}</span>
-            </div>
-
             <div v-if="data.list.length === 0" class="empty" style="padding: 34px 10px">
               <span class="empty-icon"><AppIcon name="trophy" :size="24" /></span>
               <span class="empty-title">还没有人上榜</span>
               <span>完成 1 次正式打卡，成为第一个上榜的人。</span>
             </div>
 
-            <div v-else class="lb-list">
-              <div v-for="e in data.list" :key="e.user.id" class="lb-row" :class="{ me: e.isMe }">
-                <span class="rk" :class="e.rank <= 3 ? `r${e.rank}` : ''">{{ e.rank }}</span>
-                <UserAvatar :name="e.user.name" :color="e.user.avatarColor" :src="e.user.avatar" :size="34" />
-                <span class="who grow">
-                  <b class="who-name">{{ e.user.name }}</b>
-                  <span v-if="e.isMe" class="tag tag-brand">我</span>
-                </span>
-                <span class="val">
-                  <b>{{ e.value }} {{ data.unit }}</b>
-                  <span>{{ e.secondary }} {{ data.secondaryUnit }}</span>
-                </span>
+            <template v-else>
+              <!-- 前三名领奖台 -->
+              <div v-if="podium" class="podium" aria-label="前三名领奖台">
+                <div class="podium-item p2">
+                  <span class="pod-ava s2"><UserAvatar :name="podium.second.user.name" :color="podium.second.user.avatarColor" :src="podium.second.user.avatar" :size="44" /></span>
+                  <b class="podium-name">{{ podium.second.user.name }}<span v-if="podium.second.isMe" class="tag tag-brand pod-me">我</span></b>
+                  <span class="podium-val">{{ podium.second.value }} {{ data.unit }}<small> · {{ podium.second.secondary }} {{ data.secondaryUnit }}</small></span>
+                  <span class="podium-base b2"><i>2</i></span>
+                </div>
+                <div class="podium-item p1">
+                  <span class="podium-crown" aria-hidden="true" />
+                  <span class="pod-ava s1"><UserAvatar :name="podium.first.user.name" :color="podium.first.user.avatarColor" :src="podium.first.user.avatar" :size="54" /></span>
+                  <b class="podium-name">{{ podium.first.user.name }}<span v-if="podium.first.isMe" class="tag tag-brand pod-me">我</span></b>
+                  <span class="podium-val">{{ podium.first.value }} {{ data.unit }}<small> · {{ podium.first.secondary }} {{ data.secondaryUnit }}</small></span>
+                  <span class="podium-base b1"><i>1</i></span>
+                </div>
+                <div class="podium-item p3">
+                  <span class="pod-ava s3"><UserAvatar :name="podium.third.user.name" :color="podium.third.user.avatarColor" :src="podium.third.user.avatar" :size="42" /></span>
+                  <b class="podium-name">{{ podium.third.user.name }}<span v-if="podium.third.isMe" class="tag tag-brand pod-me">我</span></b>
+                  <span class="podium-val">{{ podium.third.value }} {{ data.unit }}<small> · {{ podium.third.secondary }} {{ data.secondaryUnit }}</small></span>
+                  <span class="podium-base b3"><i>3</i></span>
+                </div>
               </div>
-            </div>
+
+              <div v-if="restList.length" class="list-head">
+                <span class="col-head">名次</span>
+                <span class="col-head grow">用户</span>
+                <span class="col-head">{{ board === 'streak' ? '当前连续' : board === 'week' || board === 'goal' ? '本周打卡' : '累计打卡' }}</span>
+              </div>
+
+              <div v-if="restList.length" class="lb-list">
+                <div v-for="e in restList" :key="e.user.id" class="lb-row" :class="{ me: e.isMe }">
+                  <span class="rk" :class="e.rank <= 3 ? `r${e.rank}` : ''">{{ e.rank }}</span>
+                  <UserAvatar :name="e.user.name" :color="e.user.avatarColor" :src="e.user.avatar" :size="34" />
+                  <span class="who grow">
+                    <b class="who-name">{{ e.user.name }}</b>
+                    <span v-if="e.isMe" class="tag tag-brand">我</span>
+                  </span>
+                  <span class="val">
+                    <b>{{ e.value }} {{ data.unit }}</b>
+                    <span>{{ e.secondary }} {{ data.secondaryUnit }}</span>
+                  </span>
+                </div>
+              </div>
+              <div v-else class="podium-only tiny muted">以上是全部上榜用户，完成 1 次正式打卡即可加入</div>
+            </template>
           </section>
 
           <!-- 右侧：我的排名 + 规则 -->
@@ -245,6 +294,32 @@ watch(
         </div>
       </template>
     </div>
+
+    <!-- 手机端吸底条：我的排名 / 未上榜差距 / 已关闭公开上榜提醒（桌面端隐藏） -->
+    <div v-if="auth.user && data && (!data.visible || data.me)" class="my-bar">
+      <template v-if="data.visible && data.me">
+        <span class="bar-rk" :class="data.me.rank && data.me.rank <= 3 ? `r${data.me.rank}` : ''">{{ data.me.rank || '—' }}</span>
+        <div class="bar-copy">
+          <b class="bar-val">
+            {{
+              data.me.rank
+                ? `第 ${data.me.rank} 名 · ${data.me.value} ${data.unit} · ${data.me.secondary} ${data.secondaryUnit}`
+                : `暂未上榜 · ${data.me.value} ${data.unit}`
+            }}
+          </b>
+          <span class="bar-gap">{{ data.me.gapText }}</span>
+        </div>
+        <RouterLink to="/" class="btn btn-primary btn-sm bar-cta">去打卡</RouterLink>
+      </template>
+      <template v-else-if="!data.visible">
+        <span class="bar-rk off"><AppIcon name="flag" :size="15" /></span>
+        <div class="bar-copy">
+          <b class="bar-val">已关闭公开上榜</b>
+          <span class="bar-gap">开启后才会出现在榜单中</span>
+        </div>
+        <RouterLink to="/me" class="btn btn-outline btn-sm bar-cta">去开启</RouterLink>
+      </template>
+    </div>
   </div>
 </template>
 
@@ -272,8 +347,189 @@ watch(
   max-width: 560px;
 }
 
+/* ---------- 5 个榜单 Tab：吸顶 + 横向滑动 ---------- */
+.board-tabs {
+  position: sticky;
+  top: var(--header-h);
+  z-index: 40;
+  margin: 0 -4px 10px;
+  padding: 8px 4px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid transparent;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.board-seg {
+  display: flex;
+  width: 100%;
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+  gap: 2px;
+}
+
+.board-seg::-webkit-scrollbar {
+  display: none;
+}
+
+.board-seg button {
+  flex: 1 0 auto;
+  padding: 0 10px;
+  font-size: 13px;
+  height: 32px;
+}
+
+.board-seg button.on {
+  color: var(--brand-dark);
+}
+
 .board-meta {
   margin-bottom: 10px;
+}
+
+/* ---------- 前三名领奖台 ---------- */
+.podium {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 6px;
+  padding: 18px 4px 10px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 4px;
+}
+
+.podium-item {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  min-width: 0;
+  text-align: center;
+}
+
+.pod-ava {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  background: #fff;
+  padding: 2px;
+  flex: none;
+}
+
+.pod-ava.s1 {
+  border: 3px solid #ffc53d;
+  box-shadow: 0 6px 16px rgba(255, 183, 43, 0.35);
+}
+
+.pod-ava.s2 {
+  border: 3px solid #c3c9d4;
+  box-shadow: 0 4px 10px rgba(160, 168, 182, 0.3);
+}
+
+.pod-ava.s3 {
+  border: 3px solid #e3a36d;
+  box-shadow: 0 4px 10px rgba(210, 140, 80, 0.28);
+}
+
+/* 纯 CSS 皇冠（第 1 名头顶，金色渐变） */
+.podium-crown {
+  width: 34px;
+  height: 24px;
+  background: linear-gradient(180deg, #ffe27a 0%, #ffb02e 55%, #f08a00 100%);
+  clip-path: polygon(50% 0%, 66% 36%, 100% 14%, 86% 100%, 14% 100%, 0% 14%, 34% 36%);
+  filter: drop-shadow(0 3px 4px rgba(240, 138, 0, 0.38));
+  animation: crown-float 2.4s ease-in-out infinite;
+}
+
+@keyframes crown-float {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .podium-crown { animation: none; }
+}
+
+.podium-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.35;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pod-me {
+  flex: none;
+  transform: scale(0.9);
+}
+
+.podium-val {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+  line-height: 1.35;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.podium-val small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.podium-base {
+  width: 100%;
+  margin-top: 4px;
+  border-radius: 10px 10px 4px 4px;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 6px;
+  color: #fff;
+}
+
+.podium-base i {
+  font-style: normal;
+  font-size: 17px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.podium-base.b1 {
+  height: 62px;
+  background: linear-gradient(180deg, #ffd45c 0%, #ffb02e 100%);
+  box-shadow: 0 6px 14px rgba(255, 176, 46, 0.32);
+}
+
+.podium-base.b2 {
+  height: 46px;
+  background: linear-gradient(180deg, #d6dbe4 0%, #b4bcc9 100%);
+}
+
+.podium-base.b3 {
+  height: 36px;
+  background: linear-gradient(180deg, #efba8b 0%, #d99661 100%);
+}
+
+.podium-only {
+  display: block;
+  text-align: center;
+  padding: 12px 8px 10px;
+}
+
+/* ---------- 手机端吸底：我的排名条 ---------- */
+.my-bar {
+  display: none;
 }
 
 .board-note {
@@ -572,17 +828,109 @@ watch(
   }
 }
 
+@media (max-width: 899px) {
+  .board-page {
+    padding-bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 92px);
+  }
+
+  .my-bar {
+    position: fixed;
+    left: 10px;
+    right: 10px;
+    bottom: calc(var(--tab-h) + env(safe-area-inset-bottom) + 10px);
+    z-index: 50;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 10px 9px 12px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, 0.97);
+    border: 1px solid var(--line);
+    box-shadow: 0 10px 28px rgba(20, 16, 24, 0.16);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  .bar-rk {
+    flex: none;
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    font-size: 14px;
+    font-weight: 800;
+    color: var(--ink-2);
+    background: var(--bg-3);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .bar-rk.r1 {
+    background: linear-gradient(135deg, #ffd45c, #ffb02e);
+    color: #fff;
+  }
+
+  .bar-rk.r2 {
+    background: linear-gradient(135deg, #d6dbe4, #b4bcc9);
+    color: #fff;
+  }
+
+  .bar-rk.r3 {
+    background: linear-gradient(135deg, #efba8b, #d99661);
+    color: #fff;
+  }
+
+  .bar-rk.off {
+    background: var(--bg-3);
+    color: var(--ink-3);
+  }
+
+  .bar-copy {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .bar-val {
+    font-size: 12.5px;
+    font-weight: 700;
+    color: var(--ink);
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bar-gap {
+    font-size: 11px;
+    color: var(--ink-3);
+    line-height: 1.4;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .bar-cta {
+    flex: none;
+  }
+}
+
 @media (max-width: 640px) {
   .page-title {
     font-size: 21px;
   }
 
-  .page-head .seg {
-    width: 100%;
+  .board-tabs {
+    margin-left: -12px;
+    margin-right: -12px;
+    padding-left: 12px;
+    padding-right: 12px;
   }
 
-  .page-head .seg button {
-    flex: 1;
+  .podium {
+    padding: 14px 0 8px;
   }
 }
 </style>

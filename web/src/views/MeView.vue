@@ -3,7 +3,7 @@ import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@peigexing/auth-kit/vue';
 import { api, ApiError } from '@/api/client';
-import type { Achievement, Goal, MeResponse } from '@/types';
+import type { Achievement, BodyRecord, Goal, MeResponse } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 import { toast } from '@/stores/toast';
@@ -14,6 +14,8 @@ const router = useRouter();
 
 const me = ref<MeResponse | null>(null);
 const badges = ref<Achievement[]>([]);
+// 体重记录（按日期升序）：用于计算目标体重进度条（起点 → 当前 → 目标）
+const weightRecords = ref<BodyRecord[]>([]);
 const loading = ref(false);
 const busyKey = ref<string | null>(null);
 const loggingOut = ref(false);
@@ -30,31 +32,74 @@ const GOALS: { code: Goal; label: string }[] = [
 const GOAL_LABEL: Record<string, string> = { lose_fat: '减脂', muscle_gain: '增肌', keep_fit: '保持', endurance: '耐力' };
 
 const unlockedCount = computed(() => badges.value.filter((b) => b.unlocked).length);
-/** 体重目标进度：当前体重 → 目标体重还差多少（需同时填写体重与目标体重） */
-const weightGoalText = computed(() => {
+const unlockedPct = computed(() => (badges.value.length ? Math.round((unlockedCount.value / badges.value.length) * 100) : 0));
+/** 当前有效连续天数（头像旁连续徽章 / 个人主页头部用） */
+const streak = computed(() => Number(me.value?.stats?.currentStreak) || 0);
+
+/** 成就徽章图标（沿用站内线性图标，按徽章语义挑选） */
+const BADGE_ICON: Record<string, string> = {
+  first_checkin: 'check',
+  streak_3: 'flame',
+  streak_7: 'flame',
+  streak_30: 'flame',
+  streak_100: 'flame',
+  total_10: 'trophy',
+  total_50: 'trophy',
+  total_100: 'trophy',
+  week_3: 'calendar',
+  early_bird: 'clock',
+  weekend_5: 'flag',
+  photo_10: 'play',
+  location_5: 'pin',
+};
+
+function achPct(b: Achievement): number {
+  const cur = b.progress?.current ?? 0;
+  const target = b.progress?.target ?? 0;
+  if (target <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((cur / target) * 100)));
+}
+
+/** 目标体重进度条：起点（最早一条体重记录）→ 当前体重（健身资料）→ 目标体重 */
+const weightProgress = computed(() => {
   const p = me.value?.profile;
-  if (!p || p.weightKg == null || p.targetWeightKg == null) return '';
-  const diff = Number(p.weightKg) - Number(p.targetWeightKg);
-  const cur = Number(p.weightKg).toFixed(1);
-  const target = Number(p.targetWeightKg).toFixed(1);
-  if (Math.abs(diff) < 0.05) return `当前 ${cur} kg，已达到目标体重 ${target} kg，继续保持！`;
-  const abs = Math.abs(diff).toFixed(1);
-  return diff > 0
-    ? `当前 ${cur} kg → 目标 ${target} kg：还差 ${abs} kg 减到目标`
-    : `当前 ${cur} kg → 目标 ${target} kg：还差 ${abs} kg 增到目标`;
+  if (!p || p.weightKg == null || p.targetWeightKg == null) return null;
+  const cur = Number(p.weightKg);
+  const target = Number(p.targetWeightKg);
+  const diff = cur - target;
+  const curText = cur.toFixed(1);
+  const targetText = target.toFixed(1);
+  if (Math.abs(diff) < 0.05) {
+    return { pct: 100, cur: curText, target: targetText, caption: '已达成目标体重', note: '继续保持，稳住状态', reached: true };
+  }
+  const absDiff = Math.abs(diff).toFixed(1);
+  const caption = diff > 0 ? `还差 ${absDiff} kg 减到目标` : `还差 ${absDiff} kg 增到目标`;
+  // 起点体重：最早一条体重记录（没有记录时无法计算比例，只展示当前/目标与差值）
+  const first = weightRecords.value.find((r) => r.weightKg != null);
+  const start = first ? Number(first.weightKg) : null;
+  let pct = 0;
+  if (start != null && Math.abs(start - target) >= 0.05) {
+    const totalSpan = Math.abs(start - target);
+    const movedRightWay = (start > target && cur < start) || (start < target && cur > start);
+    if (movedRightWay) pct = Math.max(0, Math.min(100, Math.round((Math.abs(start - cur) / totalSpan) * 100)));
+  }
+  const note = pct > 0 ? `已完成 ${pct}%` : '在「统计」记录体重后，这里会显示进度变化';
+  return { pct, cur: curText, target: targetText, caption, note, reached: false };
 });
 
 async function load() {
   if (!auth.user) {
     me.value = null;
     badges.value = [];
+    weightRecords.value = [];
     return;
   }
   loading.value = true;
   try {
-    const [m, b] = await Promise.all([api.me(), api.achievements()]);
+    const [m, b, r] = await Promise.all([api.me(), api.achievements(), api.bodyRecords().catch(() => null)]);
     me.value = m;
     badges.value = b.badges;
+    weightRecords.value = (r?.records || []).filter((x) => x.weightKg != null);
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 401)) toast('加载失败，请稍后重试', 'error');
   } finally {
@@ -73,6 +118,7 @@ watch(
     else if (old) {
       me.value = null;
       badges.value = [];
+      weightRecords.value = [];
       editOpen.value = false;
       feedbackOpen.value = false;
     }
@@ -245,19 +291,51 @@ async function logout() {
       <div v-else-if="me" class="me-grid">
         <!-- 上：账号资料 + 健身资料 -->
         <div class="me-col me-top">
-          <!-- 账号资料（SSO 只读） -->
-          <section class="card profile-card">
-            <UserAvatar
-              :name="me.user?.name || '健'"
-              :color="me.user?.avatarColor"
-              :src="me.user?.avatar"
-              :size="54"
-            />
-            <div class="grow">
-              <b class="profile-name">{{ me.user?.name || '健身用户' }}</b>
-              <span class="tiny muted">已通过培歌行统一账号登录</span>
+          <!-- 个人主页头部：头像 + 连续徽章 + 身份标签 + 个人成绩速览 -->
+          <section class="card profile-card me-hero">
+            <div class="hero-top">
+              <div class="avatar-wrap">
+                <UserAvatar
+                  :name="me.user?.name || '健'"
+                  :color="me.user?.avatarColor"
+                  :src="me.user?.avatar"
+                  :size="64"
+                />
+                <span v-if="streak > 0" class="streak-pill" :title="`已连续打卡 ${streak} 天`">
+                  <AppIcon name="flame" :size="11" />
+                  {{ streak }} 天
+                </span>
+                <span v-else class="streak-pill off">今天动一动</span>
+              </div>
+              <div class="grow hero-copy">
+                <b class="profile-name">{{ me.user?.name || '健身用户' }}</b>
+                <div class="hero-tags">
+                  <span class="tag tag-brand">{{ GOAL_LABEL[me.profile?.goal || 'keep_fit'] || '保持' }}</span>
+                  <span class="tiny muted">培歌行统一账号</span>
+                </div>
+                <span v-if="streak > 0" class="hero-slogan">已连续打卡 {{ streak }} 天，{{ me.stats?.checkedInToday ? '今天已打卡，继续保持！' : '今天还没打卡哦' }}</span>
+                <span v-else class="hero-slogan">今天还没有打卡，动 10 分钟也算数～</span>
+              </div>
+              <a :href="mainMeUrl" target="_blank" rel="noopener" class="link-btn hero-edit">去主站改资料</a>
             </div>
-            <a :href="mainMeUrl" target="_blank" rel="noopener" class="link-btn">去主站改资料</a>
+            <div class="hero-stats">
+              <RouterLink to="/stats" class="hero-stat">
+                <b>{{ me.stats?.currentStreak ?? 0 }}<small> 天</small></b>
+                <span>连续打卡</span>
+              </RouterLink>
+              <RouterLink to="/stats" class="hero-stat">
+                <b>{{ me.stats?.totalCount ?? 0 }}<small> 天</small></b>
+                <span>累计打卡</span>
+              </RouterLink>
+              <RouterLink to="/stats" class="hero-stat">
+                <b>{{ me.stats?.longestStreak ?? 0 }}<small> 天</small></b>
+                <span>最长连续</span>
+              </RouterLink>
+              <RouterLink to="/stats" class="hero-stat">
+                <b>{{ me.stats?.totalMinutes ?? 0 }}<small> 分</small></b>
+                <span>总时长</span>
+              </RouterLink>
+            </div>
           </section>
 
           <!-- 健身资料 -->
@@ -272,9 +350,26 @@ async function logout() {
               <div class="fit-item"><span>目标体重</span><b>{{ me.profile?.targetWeightKg != null ? `${me.profile.targetWeightKg} kg` : '未填写' }}</b></div>
               <div class="fit-item"><span>目标</span><b>{{ GOAL_LABEL[me.profile?.goal || 'keep_fit'] || '保持' }}</b></div>
             </div>
-            <div v-if="weightGoalText" class="fit-goal-line">
-              <AppIcon name="spark" :size="13" />
-              <span>{{ weightGoalText }}</span>
+            <!-- 目标体重进度条：现在 → 目标 -->
+            <div v-if="weightProgress" class="weight-prog" :class="{ reached: weightProgress.reached }">
+              <div class="wp-head">
+                <span class="wp-end">现在 <b>{{ weightProgress.cur }} kg</b></span>
+                <span class="wp-cap">{{ weightProgress.caption }}</span>
+                <span class="wp-end right">目标 <b>{{ weightProgress.target }} kg</b></span>
+              </div>
+              <div class="wp-track" role="progressbar" :aria-valuenow="weightProgress.pct" aria-valuemin="0" aria-valuemax="100" :aria-label="`目标体重进度 ${weightProgress.pct}%`">
+                <i :style="{ width: `${Math.max(weightProgress.pct, weightProgress.pct > 0 ? 6 : 0)}%` }" />
+                <span v-if="weightProgress.pct > 0 && weightProgress.pct < 100" class="wp-flag" :style="{ left: `${Math.max(weightProgress.pct, 6)}%` }" />
+              </div>
+              <div class="wp-foot">
+                <span class="wp-note">{{ weightProgress.note }}</span>
+                <b class="wp-pct">{{ weightProgress.pct }}%</b>
+              </div>
+            </div>
+            <div v-else class="fit-goal-empty">
+              <AppIcon name="scale" :size="14" />
+              <span>填写体重与目标体重后，会显示目标进度条</span>
+              <button type="button" class="link-btn" @click="openEdit">去填写</button>
             </div>
           </section>
 
@@ -286,12 +381,24 @@ async function logout() {
           <section class="card badge-card">
             <div class="row between">
               <span class="card-title">成就墙</span>
-              <span class="tiny muted">已解锁 {{ unlockedCount }} / {{ badges.length || 13 }}</span>
+              <span class="tiny muted">已解锁 <b class="ach-count">{{ unlockedCount }}</b> / {{ badges.length || 13 }}</span>
             </div>
+            <div class="badge-overall" role="progressbar" :aria-valuenow="unlockedPct" aria-valuemin="0" aria-valuemax="100" aria-label="成就解锁进度"><i :style="{ width: `${unlockedPct}%` }" /></div>
             <div class="badges-grid">
-              <div v-for="b in badges" :key="b.code" class="ach" :class="{ lock: !b.unlocked }" :title="b.desc">
-                <span class="ach-dot"><AppIcon :name="b.unlocked ? 'check' : 'clock'" :size="17" /></span>
+              <div
+                v-for="b in badges"
+                :key="b.code"
+                class="ach"
+                :class="{ lock: !b.unlocked, done: b.unlocked }"
+                :title="`${b.desc}${b.unlocked ? '（已解锁）' : `（进度 ${b.progress?.current ?? 0}/${b.progress?.target ?? 0}）`}`"
+              >
+                <span class="ach-dot"><AppIcon :name="BADGE_ICON[b.code] || 'trophy'" :size="20" /></span>
                 <span class="ach-name">{{ b.title }}</span>
+                <template v-if="!b.unlocked">
+                  <span class="ach-prog"><i :style="{ width: `${achPct(b)}%` }" /></span>
+                  <span class="ach-num">{{ b.progress?.current ?? 0 }} / {{ b.progress?.target ?? 0 }}</span>
+                </template>
+                <span v-else class="ach-done"><AppIcon name="check" :size="10" /> 已解锁</span>
               </div>
             </div>
             <span class="tiny muted">
@@ -530,18 +637,159 @@ async function logout() {
   min-width: 0;
 }
 
-.profile-card {
+.profile-card.me-hero {
+  position: relative;
   display: flex;
-  align-items: center;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px 16px 12px;
+  background: linear-gradient(160deg, #fff5f2 0%, #ffffff 48%);
+  border-color: #ffe1da;
+  overflow: hidden;
+}
+
+.me-hero::after {
+  content: '';
+  position: absolute;
+  right: -44px;
+  top: -56px;
+  width: 160px;
+  height: 160px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 43, 78, 0.16) 0%, rgba(255, 43, 78, 0) 70%);
+  pointer-events: none;
+}
+
+.hero-top {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
   gap: 14px;
-  flex-wrap: wrap;
+}
+
+.avatar-wrap {
+  position: relative;
+  flex: none;
+  margin-bottom: 10px;
+}
+
+.streak-pill {
+  position: absolute;
+  left: 50%;
+  bottom: -10px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  border: 2px solid #fff;
+  background: linear-gradient(135deg, #ff7a3d, var(--brand));
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  box-shadow: 0 3px 8px rgba(255, 43, 78, 0.32);
+}
+
+.streak-pill :deep(svg) {
+  color: #ffe08a;
+}
+
+.streak-pill.off {
+  background: #fff;
+  color: var(--ink-3);
+  border: 1px solid var(--line);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+.hero-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding-top: 2px;
 }
 
 .profile-name {
   display: block;
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.35;
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hero-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.hero-slogan {
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.hero-edit {
+  align-self: flex-start;
+  font-size: 12px;
+  margin-top: 1px;
+}
+
+.hero-stats {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 4px;
+  padding-top: 11px;
+  border-top: 1px dashed #ffd9d0;
+}
+
+.hero-stat {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 1px;
+  padding: 4px 2px;
+  border-radius: 10px;
+  transition: background 0.15s ease;
+}
+
+.hero-stat:hover {
+  background: rgba(255, 43, 78, 0.07);
+}
+
+.hero-stat b {
+  font-size: 19px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.25;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.hero-stat b small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+  letter-spacing: 0;
+}
+
+.hero-stat span {
+  font-size: 11px;
+  color: var(--ink-3);
+  white-space: nowrap;
 }
 
 .link-btn {
@@ -582,21 +830,134 @@ async function logout() {
   color: var(--ink-3);
 }
 
-.fit-goal-line {
+/* ---------- 目标体重进度条 ---------- */
+.weight-prog {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+}
+
+.weight-prog.reached {
+  background: var(--ok-soft);
+  border-color: #c8f0d6;
+}
+
+.wp-head {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 10px;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--ink-3);
+}
+
+.wp-head b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.wp-end {
+  flex: none;
+  white-space: nowrap;
+}
+
+.wp-cap {
+  flex: 1;
+  text-align: center;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--brand);
+  line-height: 1.4;
+}
+
+.weight-prog.reached .wp-cap {
+  color: #15803d;
+}
+
+.wp-track {
+  position: relative;
+  height: 10px;
+  border-radius: 999px;
+  background: #f2e7e5;
+}
+
+.wp-track i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff9a7a, var(--brand));
+  transition: width 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.weight-prog.reached .wp-track {
+  background: #cdeed9;
+}
+
+.weight-prog.reached .wp-track i {
+  background: linear-gradient(90deg, #34d17c, #16a34a);
+}
+
+.wp-flag {
+  position: absolute;
+  top: 50%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--brand);
+  transform: translate(-50%, -50%);
+  box-shadow: 0 2px 6px rgba(255, 43, 78, 0.3);
+  box-sizing: border-box;
+}
+
+.wp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.wp-note {
+  font-size: 11px;
+  color: var(--ink-3);
+  line-height: 1.45;
+}
+
+.wp-pct {
+  flex: none;
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
+}
+
+.weight-prog.reached .wp-pct {
+  color: #15803d;
+}
+
+.fit-goal-empty {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 8px 10px;
   border-radius: 10px;
   background: var(--bg-2);
   font-size: 12px;
   line-height: 1.5;
-  color: var(--ink-2);
+  color: var(--ink-3);
 }
 
-.fit-goal-line :deep(svg) {
-  flex: none;
+.fit-goal-empty :deep(svg) {
   color: var(--brand);
+  flex: none;
 }
 
 .fit-item b {
@@ -704,10 +1065,31 @@ async function logout() {
   gap: 11px;
 }
 
+.badge-overall {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+
+.badge-overall i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ff9a6a, var(--brand));
+  transition: width 0.5s cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+
+.ach-count {
+  color: var(--brand);
+  font-weight: 800;
+}
+
+/* 3 列徽章网格：已解锁彩色卡片 + 已解锁标记，未解锁灰态 + 进度条 + current/target */
 .badges-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px 6px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   text-align: center;
 }
 
@@ -715,30 +1097,44 @@ async function logout() {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   min-width: 0;
+  padding: 10px 6px 8px;
+  border-radius: 12px;
+}
+
+.ach.done {
+  background: linear-gradient(180deg, #fff7f5 0%, #ffffff 72%);
+  border: 1px solid #ffe3dc;
+}
+
+.ach.lock {
+  background: var(--bg-2);
+  border: 1px solid var(--line);
 }
 
 .ach-dot {
   width: 42px;
   height: 42px;
   border-radius: 50%;
-  background: linear-gradient(140deg, #ff4e6b, var(--brand-dark));
-  color: #fff;
+  background: var(--bg-3);
+  color: var(--muted);
   display: grid;
   place-items: center;
+  flex: none;
+  margin-bottom: 2px;
+}
+
+.ach.done .ach-dot {
+  background: linear-gradient(140deg, #ff5a4e, var(--brand-dark));
+  color: #fff;
   box-shadow: 0 5px 12px rgba(255, 43, 78, 0.26);
 }
 
-.ach.lock .ach-dot {
-  background: var(--bg-3);
-  color: var(--muted);
-  box-shadow: none;
-}
-
 .ach-name {
-  font-size: 11px;
-  color: var(--ink-2);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
   line-height: 1.3;
   white-space: nowrap;
   overflow: hidden;
@@ -746,8 +1142,43 @@ async function logout() {
   max-width: 100%;
 }
 
-.ach.lock .ach-name {
-  color: var(--muted);
+.ach.done .ach-name {
+  color: var(--ink);
+}
+
+.ach-prog {
+  width: 100%;
+  max-width: 64px;
+  height: 4px;
+  border-radius: 999px;
+  background: #e9e9ee;
+  overflow: hidden;
+  margin-top: 1px;
+}
+
+.ach-prog i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #ffb7a8, #ff7a68);
+}
+
+.ach-num {
+  font-size: 10px;
+  color: var(--ink-3);
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.ach-done {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--brand);
+  line-height: 1.2;
+  margin-top: 1px;
 }
 
 .sum-card {
