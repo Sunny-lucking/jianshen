@@ -1,0 +1,76 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { useRoute } from 'vue-router';
+import AppIcon from './AppIcon.vue';
+
+const route = useRoute();
+
+const tabs = [
+  { key: 'home', to: '/', label: '今日', icon: 'home' },
+  { key: 'calendar', to: '/calendar', label: '日历', icon: 'calendar' },
+  { key: 'leaderboard', to: '/leaderboard', label: '排行', icon: 'trophy' },
+  { key: 'me', to: '/me', label: '我的', icon: 'user' },
+];
+
+const current = computed(() => String(route.meta.nav || 'home'));
+</script>
+
+<template>
+  <nav class="tabbar" aria-label="底部导航">
+    <RouterLink
+      v-for="t in tabs"
+      :key="t.key"
+      :to="t.to"
+      class="tab"
+      :class="{ on: current === t.key }"
+    >
+      <AppIcon :name="t.icon" :size="22" />
+      <span>{{ t.label }}</span>
+    </RouterLink>
+  </nav>
+</template>
+
+<style scoped>
+.tabbar {
+  display: none;
+}
+
+@media (max-width: 640px) {
+  .tabbar {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 70;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    align-items: center;
+    height: calc(var(--tab-h) + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: rgba(255, 255, 255, 0.97);
+    border-top: 1px solid var(--line);
+    backdrop-filter: saturate(180%) blur(14px);
+  }
+
+  .tab {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: 100%;
+    font-size: 10.5px;
+    color: var(--ink-3);
+    transition: color 0.15s ease;
+  }
+
+  .tab.on {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .tab.on :deep(svg) {
+    color: var(--brand);
+  }
+}
+</style>

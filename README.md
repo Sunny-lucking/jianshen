@@ -1,0 +1,194 @@
+﻿# 每日健身打卡（fitness）
+
+> 每天动一动，把健身变成习惯。练了就记一笔，看看全站的人今天都练了什么。
+
+面向公开多用户产品的响应式 Web / H5 应用，**沿用培歌行（lvyouxianmu）的珊瑚红主题与统一 SSO 登录**。
+
+- 前端：Vue 3 + Vite + TypeScript + Pinia + Vue Router（手写设计系统，主题令牌来自 `lvyouxianmu/web/src/styles/global.css`）
+- 后端：Node.js + Express（ESM）+ mysql2
+- 登录：复用 `@peigexing/auth-kit`（`D:\study\shared-auth`）——共享 `p_session` Cookie + 主站 `:8787/api/auth/verify` 内网验票，不自建账号体系
+- 数据库：与主站共用 MySQL `peigexing` 库，本项目只建 `fit_*` 前缀表，**不建独立库**
+- 部署：与主站同域同站子路径 `https://<主站域名>/fit/`，后端端口 `8792`
+
+## 功能
+
+| 模块 | 说明 |
+| --- | --- |
+| 首页 | 游客：落地介绍 + 只读「大家的打卡」；登录后：今日打卡卡（连续天数、日期、本周 7 天条、完成打卡 / 快速打卡 / 撤销打卡）+ 动态流；桌面端右侧迷你月历 / 补卡券 / 成就 |
+| 大家的打卡 | 全站公开的正式打卡（`is_makeup=0 AND is_public=1 AND feed_visible=1`），按提交时间倒序、游标分页每页 20 条；点赞 / 取消赞（幂等）、举报、**快捷回应**（4 个预设标签：👏 太棒了 / 💪 继续保持 / 🙋 今天我也练了 / 🧘 记得拉伸，点一下切换并显示计数，游客点击弹登录）；自己的动态带「我」标记 |
+| 快速打卡 | 首页今日打卡卡主按钮下方，若本机记得上次正式打卡记录，显示「按上次记录快速打卡（力量 · 22 分钟）」：一键沿用上次类型、自定义类型名与时长，默认公开提交（可随时撤销）；打卡弹层默认类型与时长也沿用上次 |
+| 打卡弹层 | 类型（默认沿用上次；**选「其他」时出现输入框，可选填具体项目（≤12 字，如 游泳 / 瑜伽 / 爬山），会作为类型展示名显示在打卡结果、动态流、日历与统计里，未填仍显示「其他」**）/ 时长 / 消耗（未填按公式估算）/ 备注（≤500 字，公开前敏感词校验）/ **定位（选填，类微信朋友圈「所在位置」：点「添加定位」弹出地点选择器 → 附近地点列表 / 搜索地点 / 自定义名称，选中后回填，可重新定位 / 移除）** / **照片（选填，最多 3 张：浏览器端压缩→上传→缩略图可删）** / 公开到首页开关；弹层三段式（头部固定 / 内容滚动 / 底部按钮固定） |
+| 打卡定位（地点选择器） | 选填；点「添加定位」打开选择器：① 正常浏览器：定位成功 → `GET /fit/api/geo/places?lng=&lat=` 高德周边搜索（2km、按距离排序，显示名称/区域地址/距离）；② 顶部搜索框输入关键词 → `GET /fit/api/geo/places?keyword=&lng=&lat=` 高德文本搜索（有坐标按直线距离排序），始终有「使用「关键词」」自定义选项；③ App 内置 WebView 定位不可用 → `GET /fit/api/geo/ip` 按网络 IP 估算到城市级（如 `广东省深圳市`），提供「使用当前城市」选项并用该城市限定关键词搜索；IP 也算不出时直接搜索/输入自定义名称。选中后回填地点名，随打卡保存；首页动态流卡片与日历详情显示定位行；补卡也可带定位但不进公开动态流；经纬度不落库，只保存地点名称（≤120 字） |
+| 打卡照片 | 动态流卡片与日历详情展示 1–3 张照片网格（`PhotoGrid`），点击可灯箱预览（Esc 关闭）；补卡也可带照片但不进公开动态流；撤销打卡时服务端同步删除照片文件 |
+| 日历 | 月历标记（正式 / 补卡 / 未打卡 / 今天）；点日期看详情；当天正式打卡可撤销；过去 7 天内漏打可用补卡券补卡（不计连续、不计成就、不公开） |
+| 统计 | 周 / 月 KPI（正式打卡次数、总时长、当前连续）、每日时长柱状图、类型分布、体重体脂记录与折线趋势（同日覆盖）；**本周战报**（统计页右上角按钮 → 弹层：本周打卡天数/分钟、连续与累计、类型分布、超过同榜 X% → 「复制战报文案」/「保存战报图片」用 Canvas 生成 720×960 PNG 下载，可直接分享） |
+| 排行榜 | 周榜（本周正式打卡次数，相同比本周时长）/ 连续榜（当前连续天数，断签不上榜）/ 总榜（累计正式打卡天数）/ **同目标榜**（和「我」健身目标相同的用户的本周榜）/ **新星榜**（注册 30 天内的用户累计正式打卡天数，给新人可上榜的榜）；前 50 名 + 我的排名（未上榜也给引导文案）；**「超过同榜 X% 的人 · 共 N 人上榜」**；并列同名次、下一名跳号；全站统一按北京时间；只统计正式打卡 |
+| 我的 | SSO 昵称头像（只读，去主站修改）、健身资料（身高 / 体重 / 目标体重 / 目标；不提供时区选择）、每日提醒（到点且未打卡时提醒：页面打开期间生效，授权浏览器通知后弹系统通知，每天只提醒一次）、公开上榜 / 公开我的打卡到首页开关、统计与补卡入口、意见反馈（内容 1–500 字 + 联系方式选填，写入 `fit_feedback`，后台可查看处理）、**目标体重进度**（同时填了体重与目标体重时显示「当前 X kg → 目标 Y kg：还差 Z kg 减/增到目标」或「已达到目标体重」）、成就墙（**13 枚**：首次打卡、连续 3/7/30/100 天、累计 10/50/100 天 + 周期行为类：本周 3 练、早起打卡（北京时间 7 点前创建）、周末也不落（周六日累计 5 天）、影像记录（带照片 10 次）、足迹打卡（带定位 5 次）；解锁后永久保留，补卡不计入）、协议入口、退出登录；手机端「设置 / 协议 / 退出登录」位于页面最底部 |
+| 举报与管理后台 | 动态流每条可举报（同一用户对同一动态只保留一条举报，重复提交视为更新）；`/fit/admin` 口令页可查看举报（作者/内容/照片/定位/举报人/原因）并「下架该动态 / 忽略举报 / 恢复显示」，查看与处理意见反馈，以及「运营数据」Tab（12 个指标卡：累计用户 / 近 7 天新用户 / 今日打卡人数次数 / 近 7 天打卡与活跃 / 累计正式打卡 / 补卡 / 公开动态 / 点赞 / 快捷回应 / 待处理举报 / 新反馈 + 最近 7 天每日打卡条形）；被下架动态不出现在公开动态流、不可再被点赞/举报，作者自己的记录不受影响 |
+| 协议 | 用户协议、隐私政策与健康免责声明（游客可访问） |
+
+> **v4.0 起「计划」板块已整体下线**：导航（桌面顶栏 / 手机底部 Tab）不再有「计划」；首页无今日任务 / 换计划；打卡弹层无「完成动作」勾选；统计无「计划日完成率」；新用户引导（选目标 → 选计划）已移除；`/plans` 访问会重定向回首页；后端 `/fit/api/plans*`、`/fit/api/plan-templates` 返回 404。历史计划数据保留在库中（`fit_plans`、`fit_plan_items`、`fit_checkins.plan_id` / `items`）仅作归档，不再读写。
+
+## 目录结构
+
+```
+fitness/
+├── .env                 本地环境（已配置 MYSQL_* 与 AUTH_VERIFY_URL，与主站共用 peigexing 库）
+├── .env.example         环境变量说明
+├── package.json         npm workspaces：server + web
+├── server/
+│   └── src/
+│       ├── config.js    端口 8792 / MySQL / 主站验票地址
+│       ├── mysql.js     连接池（连接 peigexing，不建库）+ fit_* 建表
+│       ├── index.js     Express 入口：/fit/api 路由 + /fit/uploads 照片静态 + 同域子路径 /fit/ 静态托管
+│       ├── lib/         auth（共享验票中间件）、calc（连续/成就/消耗估算）、date、sensitive、users、uploads（照片校验/清理）、location（高德地点搜索 / 逆地理编码 / IP 城市兜底）、admin-page（管理后台页面）
+│       ├── uploads/     用户上传的打卡照片（运行时自动创建；线上为 /opt/fitness/server/uploads）
+│       └── routes/      me、checkins、feed、stats、leaderboard、admin
+└── web/
+    └── src/
+        ├── api/client.ts        业务接口封装（前缀 /fit/api，401 自动弹登录窗）
+        ├── components/          AppHeader、MobileTabBar、TodayCard、FeedCard、PhotoGrid（照片网格+灯箱）、CheckinSheet、ConfirmDialog、ReportDialog、UserAvatar、AppIcon、ToastStack
+        ├── views/               HomeView、CalendarView、StatsView、LeaderboardView、MeView、TermsView
+        ├── router/              路由 + 需登录页面自动弹共享 LoginSheet
+        ├── lib/format.ts        日期 / 相对时间工具
+        ├── lib/image.ts         照片压缩（canvas，最长边 1600px / JPEG 0.85）
+        ├── lib/reminder.ts      每日提醒（到点检查、浏览器通知权限与系统通知）
+        ├── lib/lastCheckin.ts   上次打卡记录（本地记忆，用于弹层预填与快速打卡）
+        └── styles/global.css    设计系统（培歌行主题令牌）
+```
+
+## 本地开发
+
+前置条件：
+
+1. MySQL 运行中，主站 `peigexing` 库存在（`.env` 里的 `MYSQL_*` 与主站一致）
+2. 主站 `lvyouxianmu` 后端运行在 `http://127.0.0.1:8787`（提供 `/api/auth/*` 登录与内网验票 `/api/auth/verify`）
+3. `D:\study\shared-auth` 已构建（`dist/` 存在，`@peigexing/auth-kit` 通过 `file:../../shared-auth` 软链引用）
+
+```bash
+cd D:\study\fitness
+npm install          # 安装 server + web 依赖，并创建 @peigexing/auth-kit 软链
+npm run dev          # 同时启动：后端 http://localhost:8792 + 前端 http://localhost:5175
+```
+
+也可以分开启动：`npm run dev:server` / `npm run dev:web`。
+
+- 打开 <http://localhost:5175>，点「登录」弹出共享登录弹窗（与主站 / 游戏同一套，邮箱验证码，未配 SMTP 时为演示模式直接显示验证码）。
+- 后端启动时会自动 `CREATE TABLE IF NOT EXISTS fit_*`（10 张表，均在 `peigexing` 库内，不改动主站表结构；v4.0 起新建库不再创建已下线的 `fit_plans` / `fit_plan_items`，老库里的历史表保持原样不删）。
+- 前端 Vite 代理：`/api/auth`、`/uploads` → `127.0.0.1:8787`（主站）；`/fit/api`、`/fit/uploads` → `127.0.0.1:8792`（本项目后端）。
+- 类型检查 / 构建：`npm run typecheck`、`npm run build`。
+
+## 环境变量（.env）
+
+| 变量 | 说明 |
+| --- | --- |
+| `PORT` | 后端端口，默认 `8792` |
+| `MYSQL_HOST` / `MYSQL_PORT` / `MYSQL_USER` / `MYSQL_PASSWORD` / `MYSQL_DATABASE` / `MYSQL_POOL_LIMIT` | 与主站一致，共用 `peigexing` 库 |
+| `AUTH_VERIFY_URL` | 主站内网验票地址，默认 `http://127.0.0.1:8787/api/auth/verify` |
+| `AUTH_INTERNAL_SECRET` | 仅当主站启用了 `x-internal-token` 校验时填写，保持一致 |
+| `AMAP_WEB_SERVICE_KEY` | 高德地图 Web 服务 Key（与主站共用同一个；打卡定位把经纬度逆地理编码成地点名称）。线上由 `deploy.py` 自动从 `/opt/peigexing/.env` 复制；未配置时「添加定位」返回 503 提示定位服务暂不可用，其余打卡功能不受影响 |
+| `FIT_ADMIN_TOKEN` | 管理后台口令（`/fit/admin` 页面 + `/fit/api/admin/*` 接口，请求头 `x-admin-token`）。本地写在 `fitness/.env`，`deploy.py` 部署时写入 `/opt/fitness/.env`；未配置时后台接口返回 503 `ADMIN_DISABLED` |
+| `VITE_PORT` / `VITE_AUTH_TARGET` / `VITE_API_TARGET` | 前端开发端口（5175）与代理目标 |
+| `VITE_BASE` | 线上构建时设为 `/fit/` |
+
+## 线上部署（与主站同域）
+
+> 当前线上：**https://123.249.108.2/fit/**（`/opt/fitness`，systemd 服务 `fitness.service`，端口 `8792`；同机端口占用：8787 主站、8788 谁是卧底、8789 来查查、8790 黄金矿工、8791 资讯）。
+> 一键部署（本地已构建 `VITE_BASE=/fit/` 的 `web/dist`）：`set SSH_PASSWORD=... && python scripts/deploy.py`（依赖 paramiko：`pip install paramiko` 或设置 `PYTHONPATH` 指向已装好的 `pylib`）。脚本会打包上传 server + web/dist、从 `/opt/peigexing/.env` 复用 MySQL 配置生成 `/opt/fitness/.env`、安装生产依赖、写入并启动 `fitness.service`、备份后在 Nginx 443 站点插入 `/fit/` 反代并重载。
+
+1. 服务器上把 `fitness` 目录放到与 `shared-auth` 同级（如 `/opt/fitness` 与 `/opt/shared-auth`），`npm install` 会自动建立 `@peigexing/auth-kit` 软链。
+2. 配置 `/opt/fitness/.env`：`PORT=8792`、`MYSQL_*` 与主站一致、`AUTH_VERIFY_URL=http://127.0.0.1:8787/api/auth/verify`（如主站启用 `AUTH_INTERNAL_SECRET` 则同步填写）。
+3. 构建前端（Git Bash 下需加 `MSYS_NO_PATHCONV=1` 防止 `/fit/` 被转成 Windows 路径）：
+
+   ```bash
+   cd /opt/fitness
+   MSYS_NO_PATHCONV=1 VITE_BASE=/fit/ npm run build
+   ```
+
+4. 注册 systemd 服务（示例 `fitness.service`）：`WorkingDirectory=/opt/fitness/server`，`ExecStart=/usr/bin/node src/index.js`（或 `npm --workspace server run start`）。
+5. Nginx 在主站 443 server 块中加一段（其余规则不变，`/api/auth` 仍由主站处理）：
+
+   ```nginx
+   location /fit/ {
+     proxy_pass http://127.0.0.1:8792;
+     proxy_set_header Host $host;
+     proxy_set_header X-Forwarded-Proto $scheme;
+     proxy_set_header X-Real-IP $remote_addr;
+   }
+   ```
+
+   前端静态产物与 `/fit/api/*` 都由 fitness 服务托管（同域子路径，`p_session` Cookie `Path=/` 自动带到 `/fit/*` 与 `/api/auth/*`）。
+6. 验证：`https://<主站域名>/fit/` 200、`/fit/api/health` 正常、主站登录后打开 `/fit/` 自动识别登录态。
+
+## 接口一览（统一前缀 `/fit/api`）
+
+| 方法 | 路径 | 登录 | 说明 |
+| --- | --- | --- | --- |
+| GET | `/health` | 否 | 健康检查（含 DB 与验票地址） |
+| GET | `/me` | 否 | `{ user, profile, settings, stats, today, goals }`；未登录 `user: null` |
+| PUT | `/me/profile` | 是 | 身高 / 体重 / 目标体重 / 目标；不接收前端传的时区等其它字段（传了也会忽略）；「今天」统一按 `Asia/Shanghai` 计算 |
+| PUT | `/me/settings` | 是 | 提醒开关与时间、`leaderboardVisible`、`feedVisible` |
+| GET | `/achievements` | 是 | 成就徽章（共 13 枚） |
+| GET | `/today` | 是 | 今天日期与星期、是否已打卡、今日打卡记录、本周 7 天条、补卡券（v4.0 起不再返回计划 / 任务 / 总时长 / 休息日） |
+| POST | `/uploads` | 是 | 打卡照片上传（`multipart/form-data`，字段名 `photos`，单次最多 3 张、单张 ≤5MB、仅 JPG/PNG/WebP）；返回 `{ urls: ['/fit/uploads/fitimg_xxx.jpg'] }` |
+| POST | `/feedback` | 是 | 意见反馈：`{ content（1–500 字）, contact?（≤80 字）, page?（≤120 字） }`；同一用户 30 秒内只能提交一次（429 `TOO_FREQUENT`）；写入 `fit_feedback` |
+| GET | `/admin/reports?status=pending\|all` | 口令 | 举报列表（`x-admin-token`）：含举报人/作者/原因/补充说明/打卡日期/类型/时长/备注/定位/照片/状态 + 待处理与总数 `counts` |
+| POST | `/admin/reports/:id/action` | 口令 | `{ action: 'hide' }` 下架动态（`fit_checkins.admin_hidden=1`，该动态所有待处理举报标记 `hidden`）/ `'dismiss'` 忽略 / `'restore'` 恢复显示 |
+| GET | `/admin/feedback?status=new\|all` | 口令 | 意见反馈列表（含用户昵称、内容、联系方式、页面、状态） |
+| POST | `/admin/feedback/:id/action` | 口令 | `{ action: 'done' }` 标记已处理 / `'reopen'` 重新打开 |
+| GET | `/admin/stats` | 口令 | 运营数据看板：`totals`（13 项：用户、近 7 天新用户、今日/近 7 天打卡人数与次数、累计正式/补卡、公开动态、点赞、回应、待处理举报、新反馈）、`series`（最近 7 天每日打卡人数/次数） |
+| GET | `/geo/reverse?lng=&lat=` | 是 | 定位逆地理编码：经纬度 → `{ name: '广东省深圳市南山区·上文山湖' }`（高德 regeo；坐标非法 400 `BAD_COORD`，未配置 503 `GEO_UNAVAILABLE`，查询失败 502 `GEO_FAILED`；同坐标缓存 24 小时，按 140ms 间隔串行调用） |
+| GET | `/geo/ip` | 是 | 浏览器定位不可用时的兜底：按访问 IP（`X-Real-IP`，内网 IP 跳过）估算到城市级，返回 `{ name: '广东省深圳市', city: '深圳市' }`（`city` 用于高德搜索限定城市）；查不到时两者为空串。先查高德 `v3/ip`（CUQPS 限流自动退避重试 2 次，部分 IP 返回空），空则用百度开放数据 IP 定位兜底；按 IP 缓存 12 小时 |
+| GET | `/geo/places?lng=&lat=&keyword=&city=` | 是 | 地点选择器：不传 `keyword` + 传坐标 → 高德 `v3/place/around`（2km，按距离排序）；传 `keyword` → 高德 `v3/place/text`（有坐标按直线距离排序并返回 `distance`，无坐标用 `city`+`citylimit` 限定城市）；返回 `{ places: [{ name, address, district, city, distance }] }`，最多 20 条，过滤公共厕所 / 停车场等琐碎 POI；坐标与关键词都没有 400 `BAD_PLACE_QUERY`，未配置 503 `GEO_UNAVAILABLE`，高德失败 502 `GEO_FAILED` |
+| POST | `/checkins` | 是 | 正式打卡（可带 `isPublic`、`location` 地点名称文本、`photos` 地址数组最多 3 张）或补卡 `{ date, useMakeup: true, location?, photos? }`；`location` 去控制字符、压空白、截断到 120 字；`type='other'` 时可选传 `typeCustom`（去控制字符、压空白、≤12 字，作为 `typeLabel` 展示；其它类型忽略）；公开时备注、定位与自定义类型一起做敏感词校验；返回记录 + stats + 新解锁徽章 + 补卡券余额 |
+| GET | `/checkins?month=YYYY-MM` | 是 | 月历数据 |
+| GET | `/checkins/:date` | 是 | 某日详情 |
+| DELETE | `/checkins/:id` | 是 | 撤销（仅当天创建的正式打卡；动态与点赞一并删除，记录上的照片文件同步从磁盘清理） |
+| GET | `/feed?cursor=&limit=20` | 否 | 首页「大家的打卡」动态流（公开只读，游标分页） |
+| POST / DELETE | `/checkins/:id/like` | 是 | 点赞 / 取消赞（幂等） |
+| POST | `/checkins/:id/reactions` | 是 | 快捷回应（切换）：`{ code: 'awesome' \| 'keep' \| 'me_too' \| 'stretch' }`；已回应则取消、否则加上；返回该动态最新 4 个预设回应 `{ reactions: [{ code, count, mine }] }`；动态不可见 404，code 非法 400 `BAD_REACTION` |
+| POST | `/checkins/:id/report` | 是 | 举报动态（原因 + 补充说明） |
+| GET | `/leaderboard?board=goal` | 是 | 同目标榜：与当前用户 `goal` 相同的用户的本周榜（规则同周榜）；`period.label` 带目标名（如「同目标「减脂」本周」） |
+| GET | `/leaderboard?board=rookie` | 是 | 新星榜：`users.created_at` 在最近 30 天内的用户累计正式打卡天数（相同比累计时长） |
+| GET | `/stats/summary` | 是 | 连续 / 累计 / 本周次数与时长 / 本月（v4.0 起无本周完成率） |
+| GET | `/stats/trend?range=week\|month\|90d` | 是 | 每日时长序列 + 类型分布（只统计正式打卡） |
+| GET/POST | `/body-records`；DELETE `/body-records/:id` | 是 | 体重体脂记录（同日覆盖） |
+| GET | `/leaderboard?board=week\|streak\|total\|goal\|rookie&limit=50` | 是 | 榜单列表 + 我的排名（并列同名次、下一名跳号）；`me.percent` = 超过同榜多少比例的人；公开上榜但未进榜时 `me.rank=null` 并带引导文案 `gapText` |
+
+认证接口 `/api/auth/code`、`/login`、`/logout`、`/me` 全部由主站提供，本项目不重复实现。
+
+## 数据表（peigexing 库内，全部 fit_ 前缀）
+
+`fit_user_profiles`、`fit_checkins`（`UNIQUE(user_id, checkin_date)`，含 `type_custom` VARCHAR(20)「其他」类型的自定义项目名 / `is_makeup` / `is_public` / `admin_hidden` 后台下架标记 / `location` VARCHAR(120) 定位地点名称 / `photos` JSON 照片地址数组；老库启动时自动补 `location`、`admin_hidden`、`type_custom` 列）、`fit_checkin_likes`、`fit_checkin_reactions`（快捷回应：`checkin_id` + `user_id` + `code` 主键、`created_at`）、`fit_reports`（含 `status` pending/dismissed/hidden/restored、`handled_at`，唯一键 `(checkin_id, reporter_id)` 老库去重后自动补建）、`fit_feedback`（意见反馈：`content` / `contact` / `page` / `status` new/done / `handled_at`）、`fit_body_records`、`fit_achievements`、`fit_user_settings`、`fit_user_stats`。
+
+- 历史表说明：`fit_plans`、`fit_plan_items` 及 `fit_checkins.plan_id` / `items` 为计划功能下线前的归档数据，代码不再读写；新建库不创建这两张计划表，新打卡 `plan_id` 恒为 NULL。
+- 主站 `users`、`sessions` 只读不写；账号资料修改与注销都回主站。
+- 首次访问自动补档（profile / settings / stats）并按自然月惰性发放补卡券（上限 3 张）。
+- 打卡 / 撤销 / 补卡后按 `fit_checkins` 全量重算 `fit_user_stats`（连续、最长连续、累计、总时长）。
+
+## 打卡定位（类微信朋友圈「选择位置」）
+
+- 入口：打卡弹层「定位（选填）」→ 虚线按钮「添加定位」→ 内联地点选择器（搜索框 + 提示 + 地点列表）。选中后显示已选地点行（定位图标 + 地点名 + 「重新定位」+ 移除 ×），提交时作为 `location` 字段随打卡保存。补卡弹层同样支持（补卡不进公开动态流）。需 HTTPS 或 localhost 才能调用浏览器定位。
+- 正常浏览器（有精确定位）：`navigator.geolocation.getCurrentPosition`（6 秒超时、允许 60 秒缓存）→ `GET /fit/api/geo/places?lng=&lat=` 高德周边搜索（2km，按距离由近到远，最多 20 条，过滤公共厕所 / 停车场等），列表项显示名称、区域地址、距离（m/km），点选即回填。
+- 搜索：搜索框输入关键词 350ms 防抖 → `GET /fit/api/geo/places?keyword=&lng=&lat=` 高德文本搜索（有坐标时按直线距离排序并显示距离）；列表第一项固定为「使用「关键词」」自定义选项，可直接用输入的名称作为地点；远程搜索失败时只显示自定义选项 + 错误提示。
+- App 内置 WebView（`navigator.geolocation` 被禁用/拒绝/超时）：自动调 `GET /fit/api/geo/ip` 按网络 IP 估算到城市级 → 提示「当前环境无法精确定位，已按网络估算到「广东省深圳市」，可搜索或直接输入地点名称」，列表提供「使用当前城市」选项，搜索时用该城市（`city=深圳市`+`citylimit=true`）限定范围；IP 也算不出（内网 / 查不到）→ 提示「当前环境无法自动定位，可搜索或直接输入地点名称」并自动聚焦搜索框。任何情况下都不阻断提交。
+- 展示：首页动态流卡片（备注下方，定位图标 + 地点名）与日历日期详情（「定位」一行）；月度列表不返回。
+- 隐私：只保存地点名称文本（≤120 字），不保存经纬度与 IP；只有用户主动点击「添加定位」才请求位置/网络估算；公开到首页时会随动态展示地点名（隐私政策已说明会调用高德地图做地点选择与按 IP 粗略估算到城市级）。
+- 保留接口：`GET /fit/api/geo/reverse?lng=&lat=`（经纬度 →「省市区·最近地点」文本，当前前端未使用，可作备用）。
+- 依赖配置：`AMAP_WEB_SERVICE_KEY`（与主站共用同一个高德 Web 服务 Key）。本地写在 `fitness/.env`；线上 `deploy.py` 从 `/opt/peigexing/.env` 复制到 `/opt/fitness/.env`。
+
+## 每日提醒 / 举报处理 / 意见反馈（v2.0）
+
+- **每日提醒**：`fit_user_settings.remind_enabled / remind_time` 已有；前端 `web/src/lib/reminder.ts` + `HomeView` 在页面打开期间每 30 秒（及页面重新可见时）检查：到了提醒时间且今天还没打卡 → 弹系统通知（用户已授权浏览器通知时）＋ 站内 toast（含当前连续天数），同一用户同一天只提醒一次（`localStorage: fit:remind:<userId>:<YYYY-MM-DD>`）。我的页开启提醒时先申请浏览器通知权限：授权成功提示"到点会弹系统通知（需页面保持打开或后台运行）"，未授权提示"将在你打开页面时到点提醒"（如实说明，不再"说一套做一套"）。
+- **壳 App 本地通知（后台/关闭 App 也能提醒）**：培歌行壳 1.2（`lvyouxianmu/app-shell`）注入了 JS 桥 `window.PeigexingShell.setReminder(enabled, time, checkedToday, streak)`，首页/我的页在加载和改设置时同步提醒设置；壳存 `SharedPreferences(fit_remind)` 并用 `AlarmManager.setAndAllowWhileIdle` 每天到点触发 `ReminderReceiver`：若今天还没打卡（壳里记录的 `checkedDate` ≠ 今天）就发本地通知"今天还没打卡，连续 N 天别断了～"（点击打开 App），随后排下一天；`BootReceiver` 开机后重排；Android 13+ 启动时一并申请 `POST_NOTIFICATIONS`。
+- **举报处理**：同一用户对同一条动态只保留一条举报（`UNIQUE(checkin_id, reporter_id)`，重复提交更新原因/说明）；`/fit/admin` 是口令保护的管理页（`FIT_ADMIN_TOKEN`）：举报列表 → 下架（`fit_checkins.admin_hidden=1`，动态从公开流消失、不能再被点赞/举报，作者自己的日历/统计不受影响）/ 忽略 / 恢复显示；`GET /fit/api/admin/*` 未带口令返回 401，未配置口令返回 503。
+- **意见反馈**：我的 → 设置卡底部「意见反馈」→ 弹层填写内容（1–500 字，带字数统计）与联系方式（选填）→ `POST /fit/api/feedback`（30 秒限一次）→ 后台「意见反馈」Tab 查看并标记已处理/重新打开；隐私政策已补充反馈信息条目。
+- **公开提示**：打卡弹层「公开到首页」说明文案已补全为"昵称头像、类型时长、备注、照片与定位地点"。
+
+## 照片存储
+
+- 上传：`POST /fit/api/uploads`（需登录）→ 存在 `server/uploads/`（线上 `/opt/fitness/server/uploads`），随机文件名 `fitimg_<时间戳><随机>.jpg|png|webp`；单张上限 5MB、仅 JPG/PNG/WebP；前端会先用 canvas 压缩（最长边 1600px，JPEG 0.85），实测手机截图约 120KB/张。
+- 访问：`/fit/uploads/<文件名>` 由 fitness 服务静态托管（Nginx 的 `/fit/` 反代已覆盖），`max-age=30d`；文件名随机不可枚举，仅用于打卡照片展示。
+- 校验：打卡保存时 `photos` 只接受符合 `/fit/uploads/fitimg_<字母数字>.jpg|jpeg|png|webp` 的地址且最多 3 个；撤销打卡后服务端删除对应文件。
+- 孤儿照片清理：上传了但没保存进任何打卡的文件（用户取消/关闭弹层）由服务端定时清理（启动时 + 每 6 小时，仅删除超过 7 天且未被任何 `fit_checkins.photos` 引用的 `fitimg_*` 文件）。
+- 部署：`scripts/deploy.py` 只覆盖代码与 `web/dist`，不会动线上的 `server/uploads/`（备份包也不含用户照片，如需一并备份请单独备份该目录）。
