@@ -20,6 +20,9 @@ const streakHint = computed(() => {
   return '今天打卡，重新开始连续';
 });
 const dateLabel = computed(() => `${formatDateCN(props.today.date)} · ${weekdayCN(props.today.date)}`);
+// 本周已完成的正式打卡天数（today.week 中 state=done 的天数，含今天已打卡）
+const weekDone = computed(() => props.today.week.filter((d) => d.state === 'done').length);
+const totalMinutes = computed(() => props.stats?.totalMinutes ?? 0);
 const doneLine = computed(() => {
   const c = props.today.checkin;
   if (!c) return '';
@@ -53,7 +56,13 @@ const doneLine = computed(() => {
         <AppIcon name="flame" :size="15" />
         今日打卡
       </span>
-      <span class="task-date">{{ dateLabel }}</span>
+      <span class="task-head-right">
+        <span class="task-date">{{ dateLabel }}</span>
+        <RouterLink to="/calendar" class="cal-link" aria-label="打开日历">
+          <AppIcon name="calendar" :size="13" />
+          日历
+        </RouterLink>
+      </span>
     </div>
 
     <p class="task-note">练了就记一笔：类型、时长、消耗，照片和位置都可以带上。</p>
@@ -65,13 +74,23 @@ const doneLine = computed(() => {
       </div>
     </div>
 
+    <div class="week-sum">
+      <span>本周正式打卡 <b>{{ weekDone }}</b> 天</span>
+      <i />
+      <span>累计 <b>{{ totalMinutes }}</b> 分钟</span>
+      <i />
+      <span v-if="totalMinutes > 0">约等于 <b>{{ Math.round(totalMinutes / 30) }}</b> 个半小时</span>
+      <span v-else>从今天开始攒第一笔</span>
+    </div>
+
     <template v-if="!today.checkedIn">
       <button type="button" class="btn btn-primary btn-lg btn-block" :disabled="busy" @click="emit('checkin')">
         <AppIcon name="check" :size="17" />
         完成打卡
       </button>
       <button v-if="last" type="button" class="quick-btn" :disabled="busy || quickBusy" @click="emit('quick')">
-        {{ quickBusy ? '正在快速打卡…' : `按上次记录快速打卡（${last!.typeLabel} · ${last!.durationMin} 分钟）` }}
+        <AppIcon name="play" :size="12" />
+        {{ quickBusy ? '正在快速打卡…' : `快速打卡（${last!.typeLabel} · ${last!.durationMin} 分钟）` }}
       </button>
     </template>
     <template v-else>
@@ -90,12 +109,19 @@ const doneLine = computed(() => {
 <style scoped>
 .quick-btn {
   align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 12.5px;
   font-weight: 600;
   color: var(--ink-2);
   padding: 2px 6px;
   border-radius: 8px;
   transition: color 0.15s ease;
+}
+
+.quick-btn :deep(svg) {
+  color: var(--brand);
 }
 
 .quick-btn:hover:not(:disabled) {
@@ -204,10 +230,65 @@ const doneLine = computed(() => {
   color: var(--brand);
 }
 
+.task-head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .task-date {
   font-size: 12px;
   color: var(--ink-3);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cal-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex: none;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand);
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.cal-link:hover {
+  background: var(--brand);
+  color: #fff;
+}
+
+/* 本周 / 累计小计行 */
+.week-sum {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.5;
+}
+
+.week-sum b {
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.week-sum i {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: #d0d0d8;
+  flex: none;
 }
 
 .plan-line {
@@ -324,6 +405,27 @@ const doneLine = computed(() => {
   border-radius: 14px;
   background: var(--bg-2);
   border: 1px solid var(--line);
+  animation: done-pop 0.42s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+@keyframes done-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  60% {
+    opacity: 1;
+    transform: scale(1.02);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .done-box {
+    animation: none;
+  }
 }
 
 .done-text {

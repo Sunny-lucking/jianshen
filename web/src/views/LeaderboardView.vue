@@ -26,8 +26,8 @@ const RULES = [
   '周榜：本周一 00:00 起正式打卡次数，次数相同比本周训练时长；每周一 00:00 清零重排。',
   '连续榜：当前连续天数（最近正式打卡日为今天或昨天），断签不上榜，相同比最长连续。',
   '总榜：累计正式打卡天数，相同比累计正式打卡总时长。',
-  '同目标榜：和你健身目标（减脂 / 增肌 / 保持 / 耐力）相同的用户一起排本周榜，规则同周榜；改目标后榜单随之切换。',
-  '新星榜：注册 30 天内的用户累计正式打卡天数，相同比累计时长，给新朋友一个公平上榜的机会。',
+  '同目标榜：和你健身目标（减脂 / 增肌 / 保持 / 耐力）相同的用户一起排本周榜，规则同周榜；改目标后榜单随之切换（我的 → 编辑健身资料）。',
+  '新星榜：只统计注册 30 天内的用户累计正式打卡天数，相同比累计时长，给新朋友一个公平上榜的机会；注册超过 30 天后自动退出该榜。',
   '全站榜统一按北京时间（Asia/Shanghai）切周、切日；补卡不计入任何榜单；当天撤销立即扣回。',
   '名次为并列同名次、下一名跳号（如 1、2、2、4）；只展示昵称、头像、名次与成绩，可在「我的 → 公开上榜」关闭。',
 ];
@@ -53,6 +53,11 @@ const emptyMeText = computed(() => {
   if (board.value === 'goal') return '同目标本周还没有正式打卡，完成 1 次即可上榜';
   if (board.value === 'rookie') return '还没有正式打卡记录，完成首次打卡即可上榜';
   return '还没有正式打卡记录，完成首次打卡即可上榜';
+});
+
+const rookieCreatedText = computed(() => {
+  const c = data.value?.rookie?.createdAt;
+  return c ? formatDateCN(c) : '—';
 });
 
 async function load() {
@@ -95,7 +100,7 @@ watch(
       <div class="page-head">
         <div>
           <h1 class="page-title">排行榜</h1>
-          <p class="page-desc">全站公开榜：周榜 / 连续榜 / 总榜；只统计正式打卡，补卡不上榜；排行榜需要登录。</p>
+          <p class="page-desc">全站公开榜：周榜 / 连续榜 / 总榜 / 同目标榜 / 新星榜；只统计正式打卡，补卡不上榜；排行榜需要登录。</p>
         </div>
         <div class="seg">
           <button v-for="b in BOARDS" :key="b.key" type="button" :class="{ on: board === b.key }" @click="switchBoard(b.key)">
@@ -112,6 +117,32 @@ watch(
       </div>
 
       <template v-else>
+        <!-- 同目标榜：展示我的当前目标 + 去改目标入口 -->
+        <div v-if="board === 'goal' && data?.goal" class="card board-note">
+          <span class="note-ic"><AppIcon name="flag" :size="16" /></span>
+          <div class="note-copy">
+            <b>你的健身目标是「{{ data.goal.label }}」</b>
+            <span>同目标榜只和「{{ data.goal.label }}」的同路人比本周打卡；改目标后榜单随之切换。</span>
+          </div>
+          <RouterLink to="/me" class="btn btn-outline btn-sm">去改目标</RouterLink>
+        </div>
+
+        <!-- 新星榜：是否还在注册 30 天内 -->
+        <div v-if="board === 'rookie' && data?.rookie" class="card board-note" :class="{ good: data.rookie.eligible }">
+          <span class="note-ic"><AppIcon name="spark" :size="16" /></span>
+          <div class="note-copy">
+            <template v-if="data.rookie.eligible">
+              <b>你还在「新星期」内</b>
+              <span>注册于 {{ rookieCreatedText }}，新星榜只统计注册 30 天内的用户累计正式打卡天数，抓紧上榜～</span>
+            </template>
+            <template v-else>
+              <b>新星榜只统计注册 30 天内的用户</b>
+              <span>你注册于 {{ rookieCreatedText }}，已超过 30 天新星期；可以看看周榜或同目标榜。</span>
+            </template>
+          </div>
+          <button v-if="!data.rookie.eligible" type="button" class="btn btn-outline btn-sm" @click="switchBoard('week')">看周榜</button>
+        </div>
+
         <div class="board-meta row between gap-10 wrap">
           <span class="tiny muted">{{ boardHint }}</span>
           <span class="tiny muted">
@@ -243,6 +274,54 @@ watch(
 
 .board-meta {
   margin-bottom: 10px;
+}
+
+.board-note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 11px 13px;
+  margin-bottom: 10px;
+  background: var(--bg-2);
+  box-shadow: none;
+  flex-wrap: wrap;
+}
+
+.board-note.good {
+  background: linear-gradient(180deg, #fff8f6 0%, #ffffff 70%);
+  border-color: #ffe1da;
+}
+
+.note-ic {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: var(--brand-soft);
+  color: var(--brand);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.note-copy {
+  flex: 1;
+  min-width: 150px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.note-copy b {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.4;
+}
+
+.note-copy span {
+  font-size: 12px;
+  color: var(--ink-3);
+  line-height: 1.55;
 }
 
 /* 5 个榜单标签：小屏放不下时横向滚动，不换行、不出现孤行 */

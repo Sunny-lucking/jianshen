@@ -18,7 +18,7 @@ function recordView(row) {
   };
 }
 
-/** 统计概览：连续 / 累计 + 本周（完成率、次数、时长）+ 本月 */
+/** 统计概览：连续 / 累计 + 本周（次数、时长）+ 上周对比 + 本月 */
 statsApi.get(
   '/stats/summary',
   requireLogin,
@@ -27,6 +27,7 @@ statsApi.get(
     const today = dateInTz(profile.timezone);
     const week = weekRange(today);
     const month = monthRange(monthOf(today));
+    const lastWeekStarts = { start: addDays(week.start, -7), end: addDays(week.start, -1) };
 
     const weekRows = await query(
       'SELECT checkin_date, is_makeup, duration_min FROM fit_checkins WHERE user_id = ? AND checkin_date BETWEEN ? AND ?',
@@ -35,6 +36,13 @@ statsApi.get(
     const formalWeek = weekRows.filter((r) => Number(r.is_makeup) === 0);
     const weekCount = formalWeek.length;
     const weekMinutes = formalWeek.reduce((s, r) => s + (Number(r.duration_min) || 0), 0);
+
+    // 上周（上周一至上周日）正式打卡：用于「本周 vs 上周」对比
+    const lastWeekRows = await query(
+      'SELECT duration_min FROM fit_checkins WHERE user_id = ? AND is_makeup = 0 AND checkin_date BETWEEN ? AND ?',
+      [req.user.id, lastWeekStarts.start, lastWeekStarts.end],
+    );
+    const lastWeekMinutes = lastWeekRows.reduce((s, r) => s + (Number(r.duration_min) || 0), 0);
 
     const monthRows = await query(
       'SELECT is_makeup, duration_min FROM fit_checkins WHERE user_id = ? AND checkin_date BETWEEN ? AND ?',
@@ -46,6 +54,7 @@ statsApi.get(
       today,
       stats: statsView(stats, today),
       week: { start: week.start, end: week.end, count: weekCount, minutes: weekMinutes },
+      lastWeek: { start: lastWeekStarts.start, end: lastWeekStarts.end, count: lastWeekRows.length, minutes: lastWeekMinutes },
       month: {
         month: monthOf(today),
         count: formalMonth.length,

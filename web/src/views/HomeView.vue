@@ -2,11 +2,13 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useAuthStore } from '@peigexing/auth-kit/vue';
 import { api, ApiError } from '@/api/client';
-import type { Achievement, CheckinResult, FeedItem, MeResponse, MonthResponse, TodayResponse } from '@/types';
+import type { Achievement, CheckinResult, FeedItem, MeResponse, MonthResponse, TodayResponse, TrainingType, UnlockedBadge } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
 import FeedCard from '@/components/FeedCard.vue';
 import TodayCard from '@/components/TodayCard.vue';
 import CheckinSheet from '@/components/CheckinSheet.vue';
+import CelebrateDialog from '@/components/CelebrateDialog.vue';
+import DailyTip from '@/components/DailyTip.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
 import ReportDialog from '@/components/ReportDialog.vue';
 import { toast } from '@/stores/toast';
@@ -29,9 +31,21 @@ const feedMore = ref(false);
 const busyLike = ref<string | null>(null);
 
 const sheetOpen = ref(false);
+// 跟练同款的预填（类型 + 自定义项目名 + 时长）；普通打卡为 null
+const sheetPreset = ref<{ type: TrainingType; typeCustom?: string; durationMin: number } | null>(null);
 const confirmUndo = ref(false);
 const undoing = ref(false);
 const reportTarget = ref<FeedItem | null>(null);
+
+// 连续里程碑（与成就体系 3/7/30/100 天呼应，另含 14/50/200/365 天的进阶里程碑）
+const MILESTONES = [7, 14, 30, 50, 100, 200, 365];
+// 打卡成功庆祝弹窗：命中里程碑或解锁新成就时出现（普通打卡只做卡片轻量动效）
+const celebrate = ref<{
+  milestone: number | null;
+  streak: number;
+  unlocked: UnlockedBadge[];
+  checkin: { typeLabel: string; durationMin: number } | null;
+} | null>(null);
 
 // 快速打卡：沿用上次记录（类型 + 时长），一键提交
 const lastQuick = ref<{ typeLabel: string; durationMin: number } | null>(null);
@@ -216,17 +230,49 @@ function openSheet() {
     auth.openLogin();
     return;
   }
+  sheetPreset.value = null;
+  sheetOpen.value = true;
+}
+
+function closeSheet() {
+  sheetOpen.value = false;
+  sheetPreset.value = null;
+}
+
+/** 跟练同款：用动态流里对方的类型与时长预填打卡弹层，确认后即可提交 */
+function followSame(item: FeedItem) {
+  if (!auth.user) {
+    auth.openLogin();
+    return;
+  }
+  sheetPreset.value = {
+    type: item.type,
+    typeCustom: item.type === 'other' && item.typeLabel && item.typeLabel !== '其他' ? item.typeLabel : '',
+    durationMin: item.durationMin,
+  };
   sheetOpen.value = true;
 }
 
 function onCheckinDone(result: CheckinResult) {
   sheetOpen.value = false;
-  toast(`打卡成功，已连续 ${result.stats.currentStreak} 天`, 'success');
-  for (const b of result.unlocked) toast(`解锁新成就：${b.title}`, 'success');
-  // 记住这次正式打卡的类型 / 时长，供下次弹层预填和「按上次记录快速打卡」
+  sheetPreset.value = null;
+  const streak = result.stats.currentStreak;
+  const milestone = MILESTONES.includes(streak) ? streak : null;
+  // 记住这次正式打卡的类型 / 时长，供下次弹层预填和「快速打卡」
   if (!result.checkin.isMakeup) {
     saveLastCheckin({ type: result.checkin.type, durationMin: result.checkin.durationMin, typeCustom: result.checkin.typeCustom || '' });
     refreshLast();
+  }
+  if (milestone !== null || result.unlocked.length > 0) {
+    // 命中里程碑或解锁新成就：弹庆祝弹窗（内列新徽章 + 分享文案 / 分享图）
+    celebrate.value = {
+      milestone,
+      streak,
+      unlocked: result.unlocked,
+      checkin: { typeLabel: result.checkin.typeLabel, durationMin: result.checkin.durationMin },
+    };
+  } else {
+    toast(`打卡成功，已连续 ${streak} 天`, 'success');
   }
   void loadHome();
   void loadFeed(true);
@@ -348,6 +394,9 @@ async function like(item: FeedItem) {
             <div v-else class="skeleton" style="height: 248px" />
           </template>
 
+          <!-- 今日小贴士（轻量内容）：登录与游客都展示 -->
+          <DailyTip />
+
           <section class="feed-sec">
             <div class="feed-head">
               <div class="feed-head-copy">
@@ -377,6 +426,7 @@ async function like(item: FeedItem) {
                 @like="like"
                 @react="react"
                 @report="reportTarget = $event"
+                @follow="followSame"
               />
             </div>
 
@@ -410,7 +460,7 @@ async function like(item: FeedItem) {
           </div>
 
           <div class="card side-card">
-            <div class="row between"><span class="card-title">成就</span><span class="tiny muted">已解锁 {{ unlockedCount }} / {{ badges.length || 8 }}</span></div>
+            <div class="row between"><span class="card-title">成就</span><span class="tiny muted">已解锁 {{ unlockedCount }} / {{ badges.length || 13 }}</span></div>
             <div class="mini-badges">
               <div v-for="b in previewBadges" :key="b.code" class="mini-badge" :class="{ lock: !b.unlocked }" :title="b.desc">
                 <span class="mini-dot"><AppIcon :name="b.unlocked ? 'check' : 'clock'" :size="15" /></span>
@@ -428,8 +478,17 @@ async function like(item: FeedItem) {
       mode="formal"
       :today="today"
       :makeup-cards="me?.settings?.makeupCards"
-      @close="sheetOpen = false"
+      :preset="sheetPreset"
+      @close="closeSheet"
       @done="onCheckinDone"
+    />
+    <CelebrateDialog
+      :open="Boolean(celebrate)"
+      :milestone="celebrate?.milestone ?? null"
+      :streak="celebrate?.streak ?? 0"
+      :unlocked="celebrate?.unlocked ?? []"
+      :checkin="celebrate?.checkin ?? null"
+      @close="celebrate = null"
     />
     <ConfirmDialog
       :open="confirmUndo"

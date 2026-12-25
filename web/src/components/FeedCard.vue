@@ -11,6 +11,7 @@ const emit = defineEmits<{
   (e: 'like', item: FeedItem): void;
   (e: 'react', item: FeedItem, code: string): void;
   (e: 'report', item: FeedItem): void;
+  (e: 'follow', item: FeedItem): void;
 }>();
 
 /** 快捷回应的展示文案（与后端 REACTIONS 的 code 对应） */
@@ -90,7 +91,13 @@ const footText = computed(() => {
     </div>
 
     <footer class="fc-foot">
-      <span v-if="footText" class="tiny muted">{{ footText }}</span>
+      <div class="fc-foot-left">
+        <span v-if="footText" class="tiny muted">{{ footText }}</span>
+        <button v-if="!item.isMine" type="button" class="follow-btn" :disabled="busy" @click="emit('follow', item)">
+          <AppIcon name="play" :size="11" />
+          跟练同款
+        </button>
+      </div>
       <button
         type="button"
         class="like"
@@ -282,6 +289,48 @@ const footText = computed(() => {
   justify-content: space-between;
   gap: 10px;
   padding-top: 2px;
+}
+
+.fc-foot-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.follow-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid #ffd0c6;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.follow-btn :deep(svg) {
+  color: var(--brand);
+}
+
+.follow-btn:hover:not(:disabled) {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.follow-btn:hover:not(:disabled) :deep(svg) {
+  color: #fff;
+}
+
+.follow-btn:disabled {
+  opacity: 0.55;
 }
 
 .like {

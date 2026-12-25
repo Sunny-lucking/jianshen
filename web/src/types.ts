@@ -182,6 +182,8 @@ export interface StatsSummary {
   today: string;
   stats: FitnessStats;
   week: { start: string; end: string; count: number; minutes: number };
+  /** 上周（上周一至上周日）正式打卡，用于「本周 vs 上周」对比 */
+  lastWeek: { start: string; end: string; count: number; minutes: number };
   month: { month: string; count: number; minutes: number };
 }
 
@@ -236,5 +238,9 @@ export interface LeaderboardResponse {
   visible: boolean;
   total: number;
   me: { rank: number | null; value: number; secondary: number; inTop: boolean; gapText: string; percent?: number } | null;
+  /** 同目标榜：当前用户档案里的健身目标（改目标后榜单随之切换） */
+  goal?: { code: Goal; label: string };
+  /** 新星榜：当前用户是否还在「注册 30 天内」的新星期 */
+  rookie?: { eligible: boolean; since: string; createdAt: string | null };
   list: LeaderboardEntry[];
 }

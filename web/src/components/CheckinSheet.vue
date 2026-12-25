@@ -14,6 +14,8 @@ const props = defineProps<{
   date?: string;
   today?: TodayResponse | null;
   makeupCards?: number;
+  /** 预填（「跟练同款」）：打开弹层时用对方的类型与时长预填，用户可再修改 */
+  preset?: { type?: TrainingType; typeCustom?: string; durationMin?: number } | null;
 }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', result: CheckinResult): void }>();
 
@@ -24,10 +26,35 @@ const TYPES: { code: TrainingType; label: string; factor: number }[] = [
   { code: 'other', label: '其他', factor: 5 },
 ];
 
+// 常用运动快捷标签：点一下同时填好类型（含「其他」的自定义项目名）与建议时长，可继续手动微调
+const QUICK_SPORTS: { label: string; type: TrainingType; typeCustom?: string; durationMin: number }[] = [
+  { label: '跑步', type: 'cardio', durationMin: 30 },
+  { label: '快走', type: 'cardio', durationMin: 30 },
+  { label: '骑行', type: 'cardio', durationMin: 45 },
+  { label: '跳绳', type: 'cardio', durationMin: 15 },
+  { label: '力量训练', type: 'strength', durationMin: 45 },
+  { label: '居家徒手', type: 'strength', durationMin: 20 },
+  { label: '瑜伽', type: 'other', typeCustom: '瑜伽', durationMin: 30 },
+  { label: '游泳', type: 'other', typeCustom: '游泳', durationMin: 40 },
+  { label: '拉伸放松', type: 'stretch', durationMin: 10 },
+];
+
+// 常见运动消耗参考（千卡/分钟，按 60kg 成人粗略估算，仅作选填提示）
+const CAL_REF: { label: string; rate: string }[] = [
+  { label: '跳绳', rate: '约 10 千卡/分钟' },
+  { label: '跑步（8 km/h）', rate: '约 9 千卡/分钟' },
+  { label: '游泳', rate: '约 8 千卡/分钟' },
+  { label: '骑行', rate: '约 7 千卡/分钟' },
+  { label: '力量训练', rate: '约 6 千卡/分钟' },
+  { label: '快走', rate: '约 4.5 千卡/分钟' },
+  { label: '瑜伽', rate: '约 3 千卡/分钟' },
+];
+
 const type = ref<TrainingType>('cardio');
 // 选择「其他」时可选填的具体项目名（如 游泳 / 瑜伽 / 爬山），≤12 字
 const typeCustom = ref('');
 const duration = ref(15);
+const calRefOpen = ref(false);
 const note = ref('');
 const caloriesInput = ref('');
 const isPublic = ref(true);
@@ -57,7 +84,23 @@ let pickerSeq = 0;
 
 const isMakeup = computed(() => props.mode === 'makeup');
 const factor = computed(() => TYPES.find((t) => t.code === type.value)?.factor || 5);
+const activeTypeLabel = computed(() => {
+  if (type.value !== 'other') return TYPES.find((t) => t.code === type.value)?.label || '其他';
+  return typeCustom.value.trim() || '其他';
+});
 const estCalories = computed(() => Math.round(Math.max(1, Number(duration.value) || 0) * factor.value));
+
+function applySport(s: (typeof QUICK_SPORTS)[number]) {
+  type.value = s.type;
+  typeCustom.value = s.type === 'other' ? s.typeCustom || '' : '';
+  duration.value = s.durationMin;
+}
+
+function isSportActive(s: (typeof QUICK_SPORTS)[number]) {
+  if (type.value !== s.type) return false;
+  if (s.type === 'other') return typeCustom.value.trim() === (s.typeCustom || '');
+  return duration.value === s.durationMin;
+}
 const title = computed(() => (isMakeup.value ? '补卡' : '今日打卡'));
 const dateLabel = computed(() => {
   const d = isMakeup.value ? props.date || '' : props.today?.date || '';
@@ -69,11 +112,19 @@ const subTitle = computed(() => {
 });
 
 function reset() {
-  // 默认沿用上次打卡的类型与时长
-  const last = getLastCheckin();
-  type.value = !isMakeup.value && last ? last.type : 'cardio';
-  typeCustom.value = !isMakeup.value && last && last.type === 'other' ? last.typeCustom || '' : '';
-  duration.value = isMakeup.value ? 15 : Math.max(1, Math.round(last?.durationMin || 15));
+  // 预填（跟练同款）优先；否则默认沿用上次打卡的类型与时长
+  const preset = !isMakeup.value ? props.preset : null;
+  if (preset) {
+    type.value = preset.type || 'cardio';
+    typeCustom.value = type.value === 'other' ? (preset.typeCustom || '').slice(0, 12) : '';
+    duration.value = Math.max(1, Math.min(600, Math.round(preset.durationMin || 15)));
+  } else {
+    const last = getLastCheckin();
+    type.value = !isMakeup.value && last ? last.type : 'cardio';
+    typeCustom.value = !isMakeup.value && last && last.type === 'other' ? last.typeCustom || '' : '';
+    duration.value = isMakeup.value ? 15 : Math.max(1, Math.round(last?.durationMin || 15));
+  }
+  calRefOpen.value = false;
   note.value = '';
   caloriesInput.value = '';
   isPublic.value = true;
@@ -406,6 +457,22 @@ onBeforeUnmount(() => {
               />
               <span class="tiny muted">{{ typeCustom.length }} / 12</span>
             </div>
+            <div class="sport-row">
+              <span class="sport-label">常用运动</span>
+              <div class="sport-chips">
+                <button
+                  v-for="s in QUICK_SPORTS"
+                  :key="s.label"
+                  type="button"
+                  class="sport-chip"
+                  :class="{ active: isSportActive(s) }"
+                  @click="applySport(s)"
+                >
+                  {{ s.label }}
+                  <small>{{ s.durationMin }}′</small>
+                </button>
+              </div>
+            </div>
           </div>
 
           <div class="block">
@@ -433,12 +500,22 @@ onBeforeUnmount(() => {
             <div class="cal-line">
               <div class="col">
                 <span class="block-label" style="margin: 0">消耗</span>
-                <span class="tiny muted">未手填按「时长 × 强度系数」估算：约 {{ estCalories }} 千卡</span>
+                <span class="tiny muted">未手填按「时长 × 强度系数」估算：约 {{ estCalories }} 千卡（{{ activeTypeLabel }} {{ factor }} 千卡/分钟）</span>
               </div>
               <div class="cal-input-wrap">
                 <input v-model="caloriesInput" class="field cal-input" type="number" min="0" max="5000" inputmode="numeric" placeholder="选填" aria-label="消耗（千卡）" />
                 <span class="tiny muted">千卡</span>
               </div>
+            </div>
+            <button type="button" class="cal-ref-toggle" :aria-expanded="calRefOpen" @click="calRefOpen = !calRefOpen">
+              {{ calRefOpen ? '收起消耗参考' : '查看常见运动消耗参考' }}
+            </button>
+            <div v-if="calRefOpen" class="cal-ref">
+              <div v-for="c in CAL_REF" :key="c.label" class="cal-ref-row">
+                <span>{{ c.label }}</span>
+                <b>{{ c.rate }}</b>
+              </div>
+              <p class="cal-ref-note">以 60kg 成人粗略估算，体重越大消耗越高；仅作参考，实际以手填为准。</p>
             </div>
           </div>
 
@@ -1260,5 +1337,114 @@ onBeforeUnmount(() => {
   .sheet-actions .btn-ghost {
     height: 34px;
   }
+}
+
+/* ---------- 常用运动快捷标签 ---------- */
+.sport-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.sport-label {
+  flex: none;
+  font-size: 11.5px;
+  color: var(--ink-3);
+  line-height: 28px;
+  white-space: nowrap;
+}
+
+.sport-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.sport-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.sport-chip small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.sport-chip:hover {
+  border-color: var(--brand);
+  color: var(--brand);
+}
+
+.sport-chip.active {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+}
+
+.sport-chip.active small {
+  color: var(--brand-dark);
+  opacity: 0.75;
+}
+
+/* ---------- 消耗参考 ---------- */
+.cal-ref-toggle {
+  align-self: flex-start;
+  margin-top: 2px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand);
+  padding: 2px 0;
+}
+
+.cal-ref-toggle:hover {
+  color: var(--brand-dark);
+  text-decoration: underline;
+}
+
+.cal-ref {
+  margin-top: 6px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--bg-2);
+  border: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.cal-ref-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--ink-2);
+  line-height: 1.5;
+}
+
+.cal-ref-row b {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.cal-ref-note {
+  margin: 2px 0 0;
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ink-3);
 }
 </style>

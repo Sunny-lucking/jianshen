@@ -46,6 +46,9 @@ leaderboardApi.get(
     let period = null;
     let unit = '';
     let secondaryUnit = '';
+    // 同目标榜返回「我的目标」；新星榜返回「我是否还在注册 30 天内」，供前端给出说明与引导
+    let goalMeta = null;
+    let rookieMeta = null;
 
     if (board === 'week') {
       const { start, end } = weekRange(today);
@@ -97,6 +100,7 @@ leaderboardApi.get(
       // 同目标榜：按「我」的健身目标和本周边界，只看目标相同的用户（榜单里都是同路人，更有可比性）
       const myGoal = profile?.goal || 'keep_fit';
       const { start, end } = weekRange(today);
+      goalMeta = { code: myGoal, label: goalLabel(myGoal) };
       period = { start, end, label: `同目标「${goalLabel(myGoal)}」本周（北京时间）` };
       unit = '次';
       secondaryUnit = '分钟';
@@ -123,6 +127,13 @@ leaderboardApi.get(
       // 新星榜：注册 30 天内（主站 users.created_at）的用户累计正式打卡天数，给新用户一个能上榜的榜
       const since = addDays(today, -30);
       period = { start: since, end: today, label: '新星榜 · 注册 30 天内累计（北京时间）' };
+      const [meUser] = await query('SELECT created_at FROM users WHERE id = ?', [req.user.id]);
+      const myCreatedAt = meUser && meUser.created_at ? String(meUser.created_at) : '';
+      rookieMeta = {
+        eligible: Boolean(myCreatedAt) && myCreatedAt.slice(0, 10) >= since,
+        since,
+        createdAt: myCreatedAt ? myCreatedAt.slice(0, 10) : null,
+      };
       unit = '天';
       secondaryUnit = '分钟';
       const raw = await query(
@@ -213,6 +224,8 @@ leaderboardApi.get(
       visible: myVisible,
       total: rows.length,
       me,
+      ...(goalMeta ? { goal: goalMeta } : {}),
+      ...(rookieMeta ? { rookie: rookieMeta } : {}),
       list: rows.slice(0, limit).map((r) => ({
         rank: r.rank,
         user: userOf(r),

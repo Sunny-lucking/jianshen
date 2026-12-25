@@ -5,14 +5,17 @@ import { api, ApiError } from '@/api/client';
 import type { BodyRecord, StatsSummary, TrendResponse } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import DailyTip from '@/components/DailyTip.vue';
 import { toast } from '@/stores/toast';
-import { formatDateCN, todayLocal, weekdayCN } from '@/lib/format';
+import { formatDateCN, todayLocal, weekdayCN, weekdayIndex } from '@/lib/format';
 
 const auth = useAuthStore();
 
 const range = ref<'week' | 'month'>('week');
 const summary = ref<StatsSummary | null>(null);
 const trend = ref<TrendResponse | null>(null);
+// 近 13 周（90 天）每日训练时长：用于「运动足迹」热力图，与周/月切换无关
+const heat = ref<TrendResponse | null>(null);
 const records = ref<BodyRecord[]>([]);
 const loading = ref(false);
 const trendLoading = ref(false);
@@ -27,15 +30,22 @@ async function loadAll() {
   if (!auth.user) {
     summary.value = null;
     trend.value = null;
+    heat.value = null;
     records.value = [];
     return;
   }
   loading.value = true;
   try {
-    const [s, t, r] = await Promise.all([api.statsSummary(), api.statsTrend(range.value), api.bodyRecords()]);
+    const [s, t, r, h] = await Promise.all([
+      api.statsSummary(),
+      api.statsTrend(range.value),
+      api.bodyRecords(),
+      api.statsTrend('90d').catch(() => null),
+    ]);
     summary.value = s;
     trend.value = t;
     records.value = r.records;
+    heat.value = h;
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 401)) toast('统计加载失败，请稍后重试', 'error');
   } finally {
@@ -72,6 +82,7 @@ watch(
     else if (old) {
       summary.value = null;
       trend.value = null;
+      heat.value = null;
       records.value = [];
     }
   },
@@ -81,6 +92,50 @@ watch(
 const kpiCount = computed(() => (range.value === 'week' ? summary.value?.week.count ?? 0 : summary.value?.month.count ?? 0));
 const kpiMinutes = computed(() => (range.value === 'week' ? summary.value?.week.minutes ?? 0 : summary.value?.month.minutes ?? 0));
 const kpiRangeLabel = computed(() => (range.value === 'week' ? '本周' : '本月'));
+
+/** 本周 vs 上周（正式打卡次数 / 时长） */
+function deltaOf(cur: number, prev: number, unit: string) {
+  const d = cur - prev;
+  return {
+    dir: d > 0 ? 'up' : d < 0 ? 'down' : 'flat',
+    text: d === 0 ? '与上周持平' : `较上周 ${d > 0 ? '+' : ''}${d} ${unit}`,
+  };
+}
+const countDelta = computed(() => {
+  const s = summary.value;
+  return s && s.lastWeek ? deltaOf(s.week.count, s.lastWeek.count, '次') : null;
+});
+const minutesDelta = computed(() => {
+  const s = summary.value;
+  return s && s.lastWeek ? deltaOf(s.week.minutes, s.lastWeek.minutes, '分') : null;
+});
+
+/* ------------------------------ 运动足迹热力图（近 13 周） ------------------------------ */
+interface HeatCell {
+  key: string;
+  blank?: boolean;
+  date?: string;
+  minutes?: number;
+  level?: number;
+}
+const heatCells = computed<HeatCell[]>(() => {
+  const h = heat.value;
+  if (!h) return [];
+  const cells: HeatCell[] = [];
+  // 周一为一周第一行：月初/区间首日前的空位补齐，保证同一列是同一周
+  const pad = Math.max(0, Math.min(6, weekdayIndex(h.start) - 1));
+  for (let i = 0; i < pad; i += 1) cells.push({ key: `blank-${i}`, blank: true });
+  for (const p of h.series) {
+    const level = p.minutes <= 0 ? 0 : p.minutes < 15 ? 1 : p.minutes < 30 ? 2 : p.minutes < 60 ? 3 : 4;
+    cells.push({ key: p.date, date: p.date, minutes: p.minutes, level });
+  }
+  return cells;
+});
+const heatSummary = computed(() => {
+  const h = heat.value;
+  if (!h) return null;
+  return { days: h.series.filter((p) => p.count > 0).length, minutes: h.totalMinutes };
+});
 const periodText = computed(() => {
   if (range.value === 'week' && summary.value) {
     return `${formatDateCN(summary.value.week.start)} – ${formatDateCN(summary.value.week.end)}`;
@@ -399,7 +454,7 @@ function saveReportImage() {
         <div>
           <RouterLink to="/me" class="back-link"><AppIcon name="back" :size="15" /> 我的</RouterLink>
           <h1 class="page-title">统计</h1>
-          <p class="page-desc">打卡次数、训练时长、训练类型分布与体重趋势；细分图表只统计正式打卡。</p>
+          <p class="page-desc">打卡次数、训练时长、类型分布、近 13 周运动足迹与体重趋势；细分图表只统计正式打卡。</p>
         </div>
         <div class="head-actions">
           <button type="button" class="btn btn-outline btn-sm" :disabled="reportLoading" @click="openReport">
@@ -425,12 +480,14 @@ function saveReportImage() {
           <div class="kpi card">
             <span class="kpi-label">{{ kpiRangeLabel }}正式打卡</span>
             <b class="kpi-value">{{ kpiCount }}<small> 次</small></b>
-            <span class="kpi-sub">补卡 {{ summary?.stats.makeupDays ?? 0 }} 天 · 累计 {{ summary?.stats.totalCount ?? 0 }} 天</span>
+            <span v-if="range === 'week' && countDelta" class="kpi-delta" :class="countDelta.dir">{{ countDelta.text }}</span>
+            <span class="kpi-sub" :title="`含补卡 ${summary?.stats.makeupDays ?? 0} 天`">累计 {{ summary?.stats.totalCount ?? 0 }} 天</span>
           </div>
           <div class="kpi card">
             <span class="kpi-label">{{ kpiRangeLabel }}训练总时长</span>
             <b class="kpi-value">{{ kpiMinutes }}<small> 分钟</small></b>
-            <span class="kpi-sub">累计总时长 {{ summary?.stats.totalMinutes ?? 0 }} 分钟（含补卡）</span>
+            <span v-if="range === 'week' && minutesDelta" class="kpi-delta" :class="minutesDelta.dir">{{ minutesDelta.text }}</span>
+            <span class="kpi-sub" title="累计总时长（含补卡）">累计 {{ summary?.stats.totalMinutes ?? 0 }} 分钟</span>
           </div>
           <div class="kpi card">
             <span class="kpi-label">当前连续</span>
@@ -537,6 +594,34 @@ function saveReportImage() {
             </section>
           </div>
         </div>
+
+        <!-- 运动足迹：近 13 周每日训练热力图 -->
+        <section class="card heat-card">
+          <div class="row between gap-10 wrap">
+            <span class="card-title">运动足迹（近 13 周）</span>
+            <span class="tiny muted">{{ heatSummary ? `打卡 ${heatSummary.days} 天 · 共 ${heatSummary.minutes} 分钟` : '加载中…' }}</span>
+          </div>
+          <div v-if="heat" class="heat-grid" role="img" aria-label="近 13 周每日训练时长热力图">
+            <template v-for="c in heatCells" :key="c.key">
+              <span v-if="c.blank" class="heat-cell blank" />
+              <span v-else class="heat-cell" :class="`lv-${c.level}`" :title="`${c.date} · ${c.minutes} 分钟`" />
+            </template>
+          </div>
+          <div v-else class="skeleton" style="height: 110px" />
+          <div class="heat-foot">
+            <span class="tiny muted">每格 1 天，颜色越深当天练得越久（只统计正式打卡）</span>
+            <span class="heat-legend tiny muted">
+              少
+              <i class="heat-cell lv-0" /><i class="heat-cell lv-1" /><i class="heat-cell lv-2" /><i class="heat-cell lv-3" /><i class="heat-cell lv-4" />
+              多
+            </span>
+          </div>
+        </section>
+
+        <!-- 今日小贴士（轻量内容） -->
+        <div class="stats-tip">
+          <DailyTip />
+        </div>
       </template>
     </div>
 
@@ -631,21 +716,35 @@ function saveReportImage() {
 
 .kpis {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
   margin-bottom: 14px;
 }
 
-/* 手机端 3 张 KPI 卡：第三张占满整行，避免右下留空 */
-.kpis .kpi:last-child:nth-child(odd) {
-  grid-column: 1 / -1;
-}
-
 .kpi {
-  padding: 13px 14px;
+  padding: 11px 10px;
   display: flex;
   flex-direction: column;
   gap: 2px;
+  min-width: 0;
+}
+
+.kpi-delta {
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.kpi-delta.up {
+  color: #0f9d58;
+}
+
+.kpi-delta.down {
+  color: var(--brand);
+}
+
+.kpi-delta.flat {
+  color: var(--ink-3);
 }
 
 .kpi + .kpi {
@@ -895,9 +994,91 @@ function saveReportImage() {
   font-weight: 700;
 }
 
+/* ---------- 运动足迹热力图 ---------- */
+.heat-card {
+  margin-top: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.heat-grid {
+  display: grid;
+  grid-template-rows: repeat(7, 14px);
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+
+.heat-cell {
+  display: block;
+  width: 100%;
+  height: 14px;
+  border-radius: 4px;
+  background: #f1f1f4;
+}
+
+.heat-cell.blank {
+  background: transparent;
+}
+
+.heat-cell.lv-0 {
+  background: #f1f1f4;
+}
+
+.heat-cell.lv-1 {
+  background: #ffd9d3;
+}
+
+.heat-cell.lv-2 {
+  background: #ffb3a6;
+}
+
+.heat-cell.lv-3 {
+  background: #ff7a68;
+}
+
+.heat-cell.lv-4 {
+  background: #ff2b4e;
+}
+
+.heat-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.heat-legend {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.heat-legend .heat-cell {
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  flex: none;
+}
+
+.stats-tip {
+  margin-top: 14px;
+}
+
 @media (min-width: 900px) {
   .kpis {
-    grid-template-columns: repeat(3, 1fr);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .kpi {
+    padding: 13px 14px;
+  }
+
+  .kpi-value {
+    font-size: 24px;
   }
 
   .stats-grid {
@@ -913,8 +1094,31 @@ function saveReportImage() {
     font-size: 21px;
   }
 
+  .kpi {
+    padding: 10px 8px;
+    gap: 1px;
+  }
+
+  .kpi-label {
+    font-size: 11px;
+    line-height: 1.3;
+  }
+
   .kpi-value {
-    font-size: 21px;
+    font-size: 19px;
+  }
+
+  .kpi-value small {
+    font-size: 11px;
+  }
+
+  .kpi-sub {
+    font-size: 10.5px;
+    line-height: 1.4;
+  }
+
+  .kpi-delta {
+    font-size: 10.5px;
   }
 
   .body-form {
