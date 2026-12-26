@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@peigexing/auth-kit/vue';
 import { api, ApiError } from '@/api/client';
 import type { Achievement, BodyRecord, Goal, MeResponse } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
+import CountUp from '@/components/CountUp.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
 import { toast } from '@/stores/toast';
 import { requestNotifyPermission } from '@/lib/reminder';
@@ -16,6 +17,8 @@ const me = ref<MeResponse | null>(null);
 const badges = ref<Achievement[]>([]);
 // 体重记录（按日期升序）：用于计算目标体重进度条（起点 → 当前 → 目标）
 const weightRecords = ref<BodyRecord[]>([]);
+// 进度条入场动画开关：数据渲染时先以 0% 挂载，下一帧置 true 让宽度过渡到真实百分比
+const armed = ref(false);
 const loading = ref(false);
 const busyKey = ref<string | null>(null);
 const loggingOut = ref(false);
@@ -100,6 +103,13 @@ async function load() {
     me.value = m;
     badges.value = b.badges;
     weightRecords.value = (r?.records || []).filter((x) => x.weightKg != null);
+    armed.value = false;
+    await nextTick();
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        armed.value = true;
+      });
+    });
   } catch (err) {
     if (!(err instanceof ApiError && err.status === 401)) toast('加载失败，请稍后重试', 'error');
   } finally {
@@ -119,6 +129,7 @@ watch(
       me.value = null;
       badges.value = [];
       weightRecords.value = [];
+      armed.value = false;
       editOpen.value = false;
       feedbackOpen.value = false;
     }
@@ -320,19 +331,19 @@ async function logout() {
             </div>
             <div class="hero-stats">
               <RouterLink to="/stats" class="hero-stat">
-                <b>{{ me.stats?.currentStreak ?? 0 }}<small> 天</small></b>
+                <b><CountUp :value="me.stats?.currentStreak ?? 0" /><small> 天</small></b>
                 <span>连续打卡</span>
               </RouterLink>
               <RouterLink to="/stats" class="hero-stat">
-                <b>{{ me.stats?.totalCount ?? 0 }}<small> 天</small></b>
+                <b><CountUp :value="me.stats?.totalCount ?? 0" /><small> 天</small></b>
                 <span>累计打卡</span>
               </RouterLink>
               <RouterLink to="/stats" class="hero-stat">
-                <b>{{ me.stats?.longestStreak ?? 0 }}<small> 天</small></b>
+                <b><CountUp :value="me.stats?.longestStreak ?? 0" /><small> 天</small></b>
                 <span>最长连续</span>
               </RouterLink>
               <RouterLink to="/stats" class="hero-stat">
-                <b>{{ me.stats?.totalMinutes ?? 0 }}<small> 分</small></b>
+                <b><CountUp :value="me.stats?.totalMinutes ?? 0" :duration="520" /><small> 分</small></b>
                 <span>总时长</span>
               </RouterLink>
             </div>
@@ -351,19 +362,19 @@ async function logout() {
               <div class="fit-item"><span>目标</span><b>{{ GOAL_LABEL[me.profile?.goal || 'keep_fit'] || '保持' }}</b></div>
             </div>
             <!-- 目标体重进度条：现在 → 目标 -->
-            <div v-if="weightProgress" class="weight-prog" :class="{ reached: weightProgress.reached }">
+            <div v-if="weightProgress" class="weight-prog" :class="{ reached: weightProgress.reached, armed }">
               <div class="wp-head">
                 <span class="wp-end">现在 <b>{{ weightProgress.cur }} kg</b></span>
                 <span class="wp-cap">{{ weightProgress.caption }}</span>
                 <span class="wp-end right">目标 <b>{{ weightProgress.target }} kg</b></span>
               </div>
               <div class="wp-track" role="progressbar" :aria-valuenow="weightProgress.pct" aria-valuemin="0" aria-valuemax="100" :aria-label="`目标体重进度 ${weightProgress.pct}%`">
-                <i :style="{ width: `${Math.max(weightProgress.pct, weightProgress.pct > 0 ? 6 : 0)}%` }" />
-                <span v-if="weightProgress.pct > 0 && weightProgress.pct < 100" class="wp-flag" :style="{ left: `${Math.max(weightProgress.pct, 6)}%` }" />
+                <i :style="{ width: armed ? `${Math.max(weightProgress.pct, weightProgress.pct > 0 ? 6 : 0)}%` : '0%' }" />
+                <span v-if="weightProgress.pct > 0 && weightProgress.pct < 100" class="wp-flag" :class="{ show: armed }" :style="{ left: `${Math.max(weightProgress.pct, 6)}%` }" />
               </div>
               <div class="wp-foot">
                 <span class="wp-note">{{ weightProgress.note }}</span>
-                <b class="wp-pct">{{ weightProgress.pct }}%</b>
+                <b class="wp-pct"><CountUp :value="weightProgress.pct" :duration="720" />%</b>
               </div>
             </div>
             <div v-else class="fit-goal-empty">
@@ -383,19 +394,20 @@ async function logout() {
               <span class="card-title">成就墙</span>
               <span class="tiny muted">已解锁 <b class="ach-count">{{ unlockedCount }}</b> / {{ badges.length || 13 }}</span>
             </div>
-            <div class="badge-overall" role="progressbar" :aria-valuenow="unlockedPct" aria-valuemin="0" aria-valuemax="100" aria-label="成就解锁进度"><i :style="{ width: `${unlockedPct}%` }" /></div>
+            <div class="badge-overall" role="progressbar" :aria-valuenow="unlockedPct" aria-valuemin="0" aria-valuemax="100" aria-label="成就解锁进度"><i :style="{ width: armed ? `${unlockedPct}%` : '0%' }" /></div>
             <div class="badges-grid">
               <div
-                v-for="b in badges"
+                v-for="(b, bi) in badges"
                 :key="b.code"
                 class="ach"
                 :class="{ lock: !b.unlocked, done: b.unlocked }"
+                :style="{ '--i': bi }"
                 :title="`${b.desc}${b.unlocked ? '（已解锁）' : `（进度 ${b.progress?.current ?? 0}/${b.progress?.target ?? 0}）`}`"
               >
                 <span class="ach-dot"><AppIcon :name="BADGE_ICON[b.code] || 'trophy'" :size="20" /></span>
                 <span class="ach-name">{{ b.title }}</span>
                 <template v-if="!b.unlocked">
-                  <span class="ach-prog"><i :style="{ width: `${achPct(b)}%` }" /></span>
+                  <span class="ach-prog"><i :style="{ width: armed ? `${achPct(b)}%` : '0%' }" /></span>
                   <span class="ach-num">{{ b.progress?.current ?? 0 }} / {{ b.progress?.target ?? 0 }}</span>
                 </template>
                 <span v-else class="ach-done"><AppIcon name="check" :size="10" /> 已解锁</span>
@@ -1278,5 +1290,109 @@ async function logout() {
   .time-input {
     width: 96px;
   }
+}
+
+/* ---------- v4.3 动效：头像/徽章弹入、火焰跳动、进度条填充 ---------- */
+.avatar-wrap {
+  animation: me-ava-in 0.46s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+@keyframes me-ava-in {
+  from {
+    opacity: 0;
+    transform: scale(0.78);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.streak-pill:not(.off) {
+  animation: pill-in 0.4s cubic-bezier(0.2, 1.5, 0.4, 1) 0.18s both;
+}
+
+@keyframes pill-in {
+  from {
+    opacity: 0;
+    transform: translateX(-50%) translateY(6px) scale(0.7);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(-50%) translateY(0) scale(1);
+  }
+}
+
+.streak-pill:not(.off) :deep(svg) {
+  transform-origin: 50% 90%;
+  animation: flame-flicker 1.9s ease-in-out 0.6s infinite;
+}
+
+@keyframes flame-flicker {
+  0%, 100% { transform: scale(1) rotate(0); }
+  30% { transform: scale(1.16, 1.1) rotate(-4deg); }
+  60% { transform: scale(0.96, 1.04) rotate(3deg); }
+}
+
+.wp-flag {
+  opacity: 0;
+  transition: left 0.75s cubic-bezier(0.2, 0.85, 0.3, 1), opacity 0.3s ease 0.35s;
+}
+
+.wp-flag.show {
+  opacity: 1;
+}
+
+.wp-track i {
+  transition: width 0.75s cubic-bezier(0.2, 0.85, 0.3, 1);
+}
+
+.badge-overall i {
+  transition: width 0.8s cubic-bezier(0.2, 0.85, 0.3, 1) 0.15s;
+}
+
+.ach {
+  animation: ach-in 0.42s cubic-bezier(0.2, 1.22, 0.4, 1) both;
+  animation-delay: calc(var(--i, 0) * 35ms);
+}
+
+@keyframes ach-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.86);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ach-prog i {
+  transition: width 0.55s cubic-bezier(0.2, 0.85, 0.3, 1);
+  transition-delay: calc(0.18s + var(--i, 0) * 28ms);
+}
+
+/* 已解锁徽章：圆章扫光一次 */
+.ach-dot {
+  position: relative;
+  overflow: hidden;
+}
+
+.ach.done .ach-dot::after {
+  content: '';
+  position: absolute;
+  top: -30%;
+  bottom: -30%;
+  left: -70%;
+  width: 46%;
+  background: linear-gradient(100deg, transparent, rgba(255, 255, 255, 0.75), transparent);
+  transform: skewX(-20deg);
+  animation: badge-sheen 0.9s ease 0.55s both;
+  pointer-events: none;
+}
+
+@keyframes badge-sheen {
+  0% { left: -70%; }
+  100% { left: 140%; }
 }
 </style>

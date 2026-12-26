@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import type { FeedItem } from '@/types';
 import AppIcon from './AppIcon.vue';
 import PhotoGrid from './PhotoGrid.vue';
@@ -29,6 +29,39 @@ const footText = computed(() => {
   if (props.item.items.length) parts.push(`完成 ${props.item.items.length} 个动作`);
   if (props.item.photos.length) parts.push(`${props.item.photos.length} 张照片`);
   return parts.join(' · ');
+});
+
+/* ---------- 点赞 / 回应 动效状态 ---------- */
+const likePop = ref(false);
+let likeTimer: ReturnType<typeof setTimeout> | null = null;
+function onLike() {
+  if (props.busy) return;
+  // 点赞时：爱心弹跳 + 6 颗小粒子；取消赞不触发
+  if (!props.item.likedByMe) {
+    likePop.value = true;
+    if (likeTimer) clearTimeout(likeTimer);
+    likeTimer = setTimeout(() => {
+      likePop.value = false;
+    }, 680);
+  }
+  emit('like', props.item);
+}
+
+const reactPop = ref<string | null>(null);
+let reactTimer: ReturnType<typeof setTimeout> | null = null;
+function onReact(code: string) {
+  if (props.busy) return;
+  reactPop.value = code;
+  if (reactTimer) clearTimeout(reactTimer);
+  reactTimer = setTimeout(() => {
+    reactPop.value = null;
+  }, 440);
+  emit('react', props.item, code);
+}
+
+onBeforeUnmount(() => {
+  if (likeTimer) clearTimeout(likeTimer);
+  if (reactTimer) clearTimeout(reactTimer);
 });
 </script>
 
@@ -78,15 +111,15 @@ const footText = computed(() => {
         :key="r.code"
         type="button"
         class="rx"
-        :class="{ on: r.mine }"
+        :class="{ on: r.mine, bounce: reactPop === r.code }"
         :disabled="busy"
         :title="RX_LABEL[r.code] || r.code"
         :aria-pressed="r.mine"
-        @click="emit('react', item, r.code)"
+        @click="onReact(r.code)"
       >
         <span class="rx-emoji" aria-hidden="true">{{ RX_EMOJI[r.code] }}</span>
         <span class="rx-label">{{ RX_LABEL[r.code] || r.code }}</span>
-        <span v-if="r.count > 0" class="rx-count">{{ r.count }}</span>
+        <span v-if="r.count > 0" class="rx-count"><Transition name="num" mode="out-in"><b :key="r.count">{{ r.count }}</b></Transition></span>
       </button>
     </div>
 
@@ -101,13 +134,21 @@ const footText = computed(() => {
       <button
         type="button"
         class="like"
-        :class="{ on: item.likedByMe }"
+        :class="{ on: item.likedByMe, pop: likePop }"
         :disabled="busy"
         :title="item.likedByMe ? '取消赞' : '点赞'"
-        @click="emit('like', item)"
+        @click="onLike"
       >
-        <AppIcon name="heart" :size="15" />
-        <span>{{ item.likedByMe ? '已赞' : '赞' }} {{ item.likeCount }}</span>
+        <span class="like-ic">
+          <AppIcon name="heart" :size="15" />
+          <template v-if="likePop">
+            <i v-for="n in 6" :key="n" class="like-particle" :class="`p${n}`" />
+          </template>
+        </span>
+        <span class="like-text">
+          {{ item.likedByMe ? '已赞' : '赞' }}
+          <Transition name="num" mode="out-in"><b :key="item.likeCount" class="like-num">{{ item.likeCount }}</b></Transition>
+        </span>
       </button>
     </footer>
   </article>
@@ -365,5 +406,105 @@ const footText = computed(() => {
 
 .like:disabled {
   opacity: 0.6;
+}
+
+/* ---------- v4.3 动效：列表错峰淡入 / 点赞粒子 / 回应弹跳 / 计数翻滚 ---------- */
+.feed-card.fade-up {
+  animation-delay: calc(var(--i, 0) * 35ms);
+}
+
+.like-ic {
+  position: relative;
+  display: inline-grid;
+  place-items: center;
+}
+
+.like-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.like-num {
+  display: inline-block;
+  font-weight: 700;
+}
+
+.like.pop :deep(svg) {
+  animation: heart-pop 0.46s cubic-bezier(0.2, 1.7, 0.4, 1) both;
+}
+
+@keyframes heart-pop {
+  0% { transform: scale(1); }
+  35% { transform: scale(1.45) rotate(-8deg); }
+  60% { transform: scale(0.92) rotate(4deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+
+.like-particle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--brand);
+  opacity: 0;
+  pointer-events: none;
+  animation: particle-fly 0.62s cubic-bezier(0.2, 0.7, 0.3, 1) forwards;
+}
+
+.like-particle.p1 { --dx: -15px; --dy: -14px; background: #ff7a8a; }
+.like-particle.p2 { --dx: 1px; --dy: -19px; background: #ffb02e; }
+.like-particle.p3 { --dx: 14px; --dy: -14px; background: #ff2b4e; }
+.like-particle.p4 { --dx: -12px; --dy: 3px; background: #ffb02e; }
+.like-particle.p5 { --dx: 13px; --dy: 3px; background: #ff7a8a; }
+.like-particle.p6 { --dx: 0; --dy: 9px; background: #ff2b4e; }
+
+@keyframes particle-fly {
+  0% { opacity: 0; transform: translate(-50%, -50%) scale(0.3); }
+  25% { opacity: 1; }
+  100% { opacity: 0; transform: translate(calc(-50% + var(--dx)), calc(-50% + var(--dy))) scale(0.95); }
+}
+
+.rx:active,
+.follow-btn:active {
+  transform: scale(0.94);
+}
+
+.rx.bounce {
+  animation: rx-bounce 0.4s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+
+.rx.bounce .rx-emoji {
+  display: inline-block;
+  animation: emoji-pop 0.42s cubic-bezier(0.2, 1.7, 0.4, 1);
+}
+
+@keyframes rx-bounce {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.1); }
+  100% { transform: scale(1); }
+}
+
+@keyframes emoji-pop {
+  0% { transform: scale(1) rotate(0); }
+  40% { transform: scale(1.45) rotate(-10deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+
+.num-enter-active,
+.num-leave-active {
+  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.2, 1.4, 0.4, 1);
+}
+
+.num-enter-from {
+  opacity: 0;
+  transform: translateY(7px) scale(0.7);
+}
+
+.num-leave-to {
+  opacity: 0;
+  transform: translateY(-7px) scale(0.7);
 }
 </style>

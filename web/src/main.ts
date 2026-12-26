@@ -5,12 +5,14 @@ import App from './App.vue';
 import router from './router';
 import { setUnauthorizedHandler } from './api/client';
 import { toast } from './stores/toast';
+import { installRipple } from './lib/motion';
 import './styles/global.css';
 import '@peigexing/auth-kit/vue/style.css';
 
 const app = createApp(App);
 const pinia = createPinia();
 app.use(pinia);
+installRipple();
 
 // 共享登录：注入 API 前缀（同源，''）与 toast 适配；登录弹窗、登录态由 @peigexing/auth-kit 维护
 configureAuthKit({

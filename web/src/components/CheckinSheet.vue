@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { CheckinResult, PlaceItem, TodayResponse, TrainingType } from '@/types';
 import { api, ApiError } from '@/api/client';
 import AppIcon from './AppIcon.vue';
+import CountUp from './CountUp.vue';
 import { toast } from '@/stores/toast';
 import { formatDateCN, weekdayCN } from '@/lib/format';
 import { compressImage } from '@/lib/image';
@@ -500,7 +501,7 @@ onBeforeUnmount(() => {
             <div class="cal-line">
               <div class="col">
                 <span class="block-label" style="margin: 0">消耗</span>
-                <span class="tiny muted">未手填按「时长 × 强度系数」估算：约 {{ estCalories }} 千卡（{{ activeTypeLabel }} {{ factor }} 千卡/分钟）</span>
+                <span class="tiny muted">未手填按「时长 × 强度系数」估算：约 <b class="est-cal"><CountUp :value="estCalories" :duration="260" /></b> 千卡（{{ activeTypeLabel }} {{ factor }} 千卡/分钟）</span>
               </div>
               <div class="cal-input-wrap">
                 <input v-model="caloriesInput" class="field cal-input" type="number" min="0" max="5000" inputmode="numeric" placeholder="选填" aria-label="消耗（千卡）" />
@@ -633,6 +634,7 @@ onBeforeUnmount(() => {
 
           <div class="sheet-actions">
             <button type="button" class="btn btn-primary btn-lg btn-block" :disabled="submitting || uploading" @click="submit">
+              <span v-if="submitting || uploading" class="spinner" aria-hidden="true" />
               {{ submitting ? '提交中…' : uploading ? '照片上传中…' : isMakeup ? '确认补卡' : '提交打卡' }}
             </button>
             <button type="button" class="btn btn-ghost btn-block" :disabled="submitting || uploading" @click="emit('close')">取消</button>
@@ -1446,5 +1448,84 @@ onBeforeUnmount(() => {
   font-size: 11px;
   line-height: 1.55;
   color: var(--ink-3);
+}
+
+/* ---------- v4.3 动效 ---------- */
+.est-cal {
+  color: var(--ink-2);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.checkin-sheet .chip-brand {
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.checkin-sheet .chip-brand:active {
+  transform: scale(0.93);
+}
+
+.checkin-sheet .chip-brand.active {
+  animation: chip-pop 0.26s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+@keyframes chip-pop {
+  0% { transform: scale(1); }
+  45% { transform: scale(1.08); }
+  100% { transform: scale(1); }
+}
+
+.sport-chip:active {
+  transform: scale(0.93);
+}
+
+.sport-chip.active {
+  animation: chip-pop 0.26s cubic-bezier(0.2, 1.5, 0.4, 1);
+}
+
+.cal-ref {
+  animation: ref-in 0.24s cubic-bezier(0.2, 0.8, 0.3, 1) both;
+  transform-origin: top center;
+}
+
+@keyframes ref-in {
+  from { opacity: 0; transform: translateY(-6px) scaleY(0.94); }
+  to { opacity: 1; transform: translateY(0) scaleY(1); }
+}
+
+.type-custom-row {
+  animation: ref-in 0.22s ease both;
+}
+
+.photo-thumb {
+  animation: thumb-in 0.3s cubic-bezier(0.2, 1.3, 0.4, 1) both;
+}
+
+@keyframes thumb-in {
+  from { opacity: 0; transform: scale(0.78); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.loc-box {
+  animation: loc-in 0.3s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+.loc-pin {
+  animation: pin-drop 0.42s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+}
+
+@keyframes loc-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pin-drop {
+  0% { opacity: 0; transform: translateY(-10px) scale(0.7); }
+  60% { opacity: 1; transform: translateY(1px) scale(1.08); }
+  100% { transform: translateY(0) scale(1); }
+}
+
+.sheet-actions .btn .spinner {
+  margin-right: 6px;
 }
 </style>

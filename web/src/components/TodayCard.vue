@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import type { FitnessStats, TodayResponse } from '@/types';
 import AppIcon from './AppIcon.vue';
+import CountUp from './CountUp.vue';
 import { formatDateCN, weekdayCN, WEEK_LABEL } from '@/lib/format';
 
 const props = defineProps<{
@@ -34,7 +35,7 @@ const doneLine = computed(() => {
   <section class="today-card">
     <div class="streak-row">
       <div class="streak-main">
-        <span class="streak-num">{{ streak }}</span>
+        <span class="streak-num"><CountUp :value="streak" :duration="520" /></span>
         <div class="streak-copy">
           <b class="streak-title">天连续打卡</b>
           <span class="streak-hint">{{ streakHint }}</span>
@@ -88,8 +89,9 @@ const doneLine = computed(() => {
         <AppIcon name="check" :size="17" />
         完成打卡
       </button>
-      <button v-if="last" type="button" class="quick-btn" :disabled="busy || quickBusy" @click="emit('quick')">
-        <AppIcon name="play" :size="12" />
+      <button v-if="last" type="button" class="quick-btn" :class="{ loading: quickBusy }" :disabled="busy || quickBusy" @click="emit('quick')">
+        <span v-if="quickBusy" class="spinner dark" aria-hidden="true" />
+        <AppIcon v-else name="play" :size="12" />
         {{ quickBusy ? '正在快速打卡…' : `快速打卡（${last!.typeLabel} · ${last!.durationMin} 分钟）` }}
       </button>
     </template>

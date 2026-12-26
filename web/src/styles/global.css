@@ -738,3 +738,104 @@ select.field {
 ::-webkit-scrollbar-track {
   background: transparent;
 }
+
+/* ============================== v4.3 动效增强 ============================== */
+
+/* 按钮按下水波 */
+.btn {
+  position: relative;
+  overflow: hidden;
+}
+
+.ripple-ink {
+  position: absolute;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.26;
+  transform: scale(0);
+  pointer-events: none;
+  animation: ripple-out 0.58s cubic-bezier(0.2, 0.8, 0.3, 1) forwards;
+}
+
+@keyframes ripple-out {
+  to {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+
+/* 弹层退出：桌面缩小淡出，手机下滑（选择器需高于入场时的 .overlay.sheet-overlay .sheet-panel） */
+.overlay.overlay-leave-active .sheet-panel {
+  animation: sheet-out 0.18s ease both;
+}
+
+@keyframes sheet-out {
+  to {
+    opacity: 0;
+    transform: translateY(12px) scale(0.98);
+  }
+}
+
+@media (max-width: 640px) {
+  .overlay.sheet-overlay.overlay-leave-active .sheet-panel {
+    animation: bottom-out 0.2s cubic-bezier(0.4, 0, 0.8, 0.4) both;
+  }
+
+  @keyframes bottom-out {
+    to {
+      opacity: 0.4;
+      transform: translateY(100%);
+    }
+  }
+}
+
+/* 表单错误：左右轻抖 */
+.form-error {
+  animation: err-shake 0.34s cubic-bezier(0.36, 0.07, 0.19, 0.97) both;
+}
+
+@keyframes err-shake {
+  10%, 90% { transform: translateX(-1.5px); }
+  20%, 80% { transform: translateX(3px); }
+  30%, 50%, 70% { transform: translateX(-4px); }
+  40%, 60% { transform: translateX(4px); }
+}
+
+/* 通用小加载圈 */
+.spinner {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-top-color: #fff;
+  animation: spin 0.7s linear infinite;
+  flex: none;
+}
+
+.spinner.dark {
+  border-color: rgba(0, 0, 0, 0.12);
+  border-top-color: var(--brand);
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
+/* 全局尊重「减少动态效果」：关闭绝大多数动画/过渡（加载圈除外） */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .spinner {
+    animation-duration: 0.9s !important;
+    animation-iteration-count: infinite !important;
+  }
+}

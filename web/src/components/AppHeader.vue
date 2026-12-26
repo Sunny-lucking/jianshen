@@ -1,9 +1,19 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useRoute } from 'vue-router';
 import { AuthButton } from '@peigexing/auth-kit/vue';
 
 const route = useRoute();
+// 页面滚动后顶栏渐显阴影与实底，增加层次感
+const scrolled = ref(false);
+function onScroll() {
+  scrolled.value = window.scrollY > 6;
+}
+onMounted(() => {
+  onScroll();
+  window.addEventListener('scroll', onScroll, { passive: true });
+});
+onBeforeUnmount(() => window.removeEventListener('scroll', onScroll));
 
 const navs = [
   { key: 'home', label: '今日', to: '/' },
@@ -16,7 +26,7 @@ const current = computed(() => String(route.meta.nav || 'home'));
 </script>
 
 <template>
-  <header class="header">
+  <header class="header" :class="{ scrolled }">
     <div class="container inner">
       <RouterLink to="/" class="logo" aria-label="每日健身打卡首页">
         <span class="mark">健</span>
@@ -51,6 +61,13 @@ const current = computed(() => String(route.meta.nav || 'home'));
   background: rgba(255, 255, 255, 0.88);
   backdrop-filter: saturate(180%) blur(14px);
   border-bottom: 1px solid var(--line);
+  transition: background 0.25s ease, box-shadow 0.25s ease, border-color 0.25s ease;
+}
+
+.header.scrolled {
+  background: rgba(255, 255, 255, 0.96);
+  border-bottom-color: transparent;
+  box-shadow: 0 6px 20px rgba(20, 16, 24, 0.08);
 }
 
 .inner {

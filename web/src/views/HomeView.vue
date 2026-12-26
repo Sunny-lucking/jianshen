@@ -46,6 +46,8 @@ const celebrate = ref<{
   unlocked: UnlockedBadge[];
   checkin: { typeLabel: string; durationMin: number } | null;
 } | null>(null);
+// 打卡成功衔接：弹层收起 ~180ms 后再弹庆祝，避免两个弹层生硬切换
+let celebrateTimer: ReturnType<typeof setTimeout> | null = null;
 
 // 快速打卡：沿用上次记录（类型 + 时长），一键提交
 const lastQuick = ref<{ typeLabel: string; durationMin: number } | null>(null);
@@ -206,6 +208,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (remindTimer) clearInterval(remindTimer);
   remindTimer = null;
+  if (celebrateTimer) clearTimeout(celebrateTimer);
+  celebrateTimer = null;
   document.removeEventListener('visibilitychange', onVisibilityChange);
 });
 
@@ -263,19 +267,23 @@ function onCheckinDone(result: CheckinResult) {
     saveLastCheckin({ type: result.checkin.type, durationMin: result.checkin.durationMin, typeCustom: result.checkin.typeCustom || '' });
     refreshLast();
   }
+  void loadHome();
+  void loadFeed(true);
   if (milestone !== null || result.unlocked.length > 0) {
-    // 命中里程碑或解锁新成就：弹庆祝弹窗（内列新徽章 + 分享文案 / 分享图）
-    celebrate.value = {
-      milestone,
-      streak,
-      unlocked: result.unlocked,
-      checkin: { typeLabel: result.checkin.typeLabel, durationMin: result.checkin.durationMin },
-    };
+    // 命中里程碑或解锁新成就：等打卡弹层收起后再弹庆祝弹窗（内列新徽章 + 分享文案 / 分享图）
+    if (celebrateTimer) clearTimeout(celebrateTimer);
+    celebrateTimer = setTimeout(() => {
+      celebrateTimer = null;
+      celebrate.value = {
+        milestone,
+        streak,
+        unlocked: result.unlocked,
+        checkin: { typeLabel: result.checkin.typeLabel, durationMin: result.checkin.durationMin },
+      };
+    }, 200);
   } else {
     toast(`打卡成功，已连续 ${streak} 天`, 'success');
   }
-  void loadHome();
-  void loadFeed(true);
 }
 
 /** 一键按上次快速打卡：沿用上次的类型、自定义类型名与时长，默认公开提交（可随时撤销） */
@@ -419,9 +427,10 @@ async function like(item: FeedItem) {
             </div>
             <div v-else class="feed-list">
               <FeedCard
-                v-for="item in feed"
+                v-for="(item, idx) in feed"
                 :key="item.id"
                 :item="item"
+                :style="{ '--i': Math.min(idx, 8) }"
                 :busy="busyLike === item.id || busyReact === item.id"
                 @like="like"
                 @react="react"

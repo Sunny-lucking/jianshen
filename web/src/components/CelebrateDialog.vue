@@ -209,6 +209,9 @@ watch(
           <div class="cel-burst" aria-hidden="true">
             <i v-for="n in 10" :key="n" :class="`ray r${n}`" />
           </div>
+          <div class="cel-confetti" aria-hidden="true">
+            <i v-for="n in 14" :key="n" :class="`cf c${n}`" />
+          </div>
 
           <span class="cel-eyebrow">{{ isMilestone ? '连续打卡里程碑' : '打卡成功' }}</span>
           <h3 class="cel-title">{{ headline }}</h3>
@@ -222,7 +225,7 @@ watch(
           <div v-if="unlocked.length" class="cel-badges">
             <span class="cel-badges-label">新解锁成就</span>
             <div class="cel-badge-list">
-              <div v-for="b in unlocked" :key="b.code" class="cel-badge">
+              <div v-for="(b, i) in unlocked" :key="b.code" class="cel-badge" :style="{ '--i': i }">
                 <span class="cel-badge-ic"><AppIcon name="trophy" :size="15" /></span>
                 <span class="cel-badge-copy">
                   <b>{{ b.title }}</b>
@@ -233,8 +236,8 @@ watch(
           </div>
 
           <div class="cel-actions">
-            <button type="button" class="btn btn-outline grow" @click="copyShare">复制分享文案</button>
-            <button type="button" class="btn btn-outline grow" @click="saveShareImage">保存分享图</button>
+            <button type="button" class="btn btn-outline grow cel-shine" @click="copyShare">复制分享文案</button>
+            <button type="button" class="btn btn-outline grow cel-shine" @click="saveShareImage">保存分享图</button>
           </div>
           <button type="button" class="btn btn-primary btn-block" @click="emit('close')">继续加油</button>
         </section>
@@ -469,5 +472,102 @@ watch(
   padding-left: 8px;
   padding-right: 8px;
   font-size: 12.5px;
+}
+
+/* ---------- v4.3：纸屑 + 徽章逐张弹入 + 分享按钮微光 ---------- */
+.cel-confetti {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  border-radius: 24px;
+}
+
+.cel-confetti .cf {
+  position: absolute;
+  top: -10px;
+  left: var(--x, 50%);
+  width: 7px;
+  height: 11px;
+  border-radius: 2px;
+  background: var(--c, var(--brand));
+  opacity: 0;
+  animation: cf-fall 1.7s cubic-bezier(0.25, 0.4, 0.5, 1) var(--d, 0s) both;
+}
+
+.cel-confetti .c1 { --x: 8%; --c: #ff2b4e; --d: 0.05s; }
+.cel-confetti .c2 { --x: 16%; --c: #ffb02e; --d: 0.3s; }
+.cel-confetti .c3 { --x: 24%; --c: #ff7a8a; --d: 0.12s; }
+.cel-confetti .c4 { --x: 32%; --c: #34d17c; --d: 0.42s; }
+.cel-confetti .c5 { --x: 41%; --c: #ffb02e; --d: 0.2s; }
+.cel-confetti .c6 { --x: 49%; --c: #ff2b4e; --d: 0.5s; }
+.cel-confetti .c7 { --x: 57%; --c: #6aa8ff; --d: 0.08s; }
+.cel-confetti .c8 { --x: 65%; --c: #ff7a8a; --d: 0.36s; }
+.cel-confetti .c9 { --x: 73%; --c: #34d17c; --d: 0.18s; }
+.cel-confetti .c10 { --x: 81%; --c: #ffb02e; --d: 0.48s; }
+.cel-confetti .c11 { --x: 89%; --c: #ff2b4e; --d: 0.26s; }
+.cel-confetti .c12 { --x: 94%; --c: #6aa8ff; --d: 0.58s; }
+.cel-confetti .c13 { --x: 12%; --c: #6aa8ff; --d: 0.62s; }
+.cel-confetti .c14 { --x: 68%; --c: #ff2b4e; --d: 0.7s; }
+
+@keyframes cf-fall {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -10px, 0) rotate(0deg) scale(0.6);
+  }
+  12% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate3d(var(--sway, 14px), 430px, 0) rotate(540deg) scale(1);
+  }
+}
+
+.cel-confetti .cf:nth-child(even) {
+  --sway: -18px;
+  border-radius: 50%;
+  width: 6px;
+  height: 6px;
+}
+
+.cel-badge {
+  animation: cel-badge-in 0.4s cubic-bezier(0.2, 1.35, 0.4, 1) both;
+  animation-delay: calc(0.28s + var(--i, 0) * 75ms);
+}
+
+@keyframes cel-badge-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.82);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+/* 分享按钮：柔光扫过（呼吸式） */
+.cel-shine {
+  position: relative;
+  overflow: hidden;
+}
+
+.cel-shine::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -60%;
+  width: 45%;
+  background: linear-gradient(100deg, transparent, rgba(255, 43, 78, 0.16), transparent);
+  transform: skewX(-18deg);
+  animation: cel-sheen 2.8s ease-in-out 0.6s infinite;
+  pointer-events: none;
+}
+
+@keyframes cel-sheen {
+  0% { left: -60%; }
+  55%, 100% { left: 130%; }
 }
 </style>

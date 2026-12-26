@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useAuthStore } from '@peigexing/auth-kit/vue';
 import { api, ApiError } from '@/api/client';
 import type { BoardType, LeaderboardResponse } from '@/types';
@@ -72,6 +72,46 @@ const restList = computed(() => {
   return podium.value ? list.slice(3) : list;
 });
 
+/* ---------- 榜单 Tab 滑动指示条 ---------- */
+const segRef = ref<HTMLElement | null>(null);
+const ink = ref({ left: 0, width: 0, ready: false });
+const inkStyle = computed(() => ({
+  left: `${ink.value.left}px`,
+  width: `${ink.value.width}px`,
+  opacity: ink.value.ready ? 1 : 0,
+}));
+function updateInk() {
+  const el = segRef.value;
+  if (!el) return;
+  const btns = el.querySelectorAll<HTMLElement>('button');
+  const idx = BOARDS.findIndex((b) => b.key === board.value);
+  const btn = btns[idx];
+  if (!btn) return;
+  ink.value = { left: btn.offsetLeft, width: btn.offsetWidth, ready: true };
+}
+watch(board, () => {
+  void nextTick(updateInk);
+});
+
+/* ---------- 名次变化提示（同一榜单内名次上升 / 下降时在吸底条短暂显示） ---------- */
+const rankDelta = ref<{ dir: 'up' | 'down'; text: string } | null>(null);
+let deltaTimer: ReturnType<typeof setTimeout> | null = null;
+let lastRank: { board: BoardType; rank: number | null } | null = null;
+watch(data, (d) => {
+  if (!d) return;
+  const rank = d.visible && d.me ? d.me.rank : null;
+  if (lastRank && lastRank.board === d.board && lastRank.rank != null && rank != null && rank !== lastRank.rank) {
+    const diff = lastRank.rank - rank;
+    rankDelta.value = { dir: diff > 0 ? 'up' : 'down', text: diff > 0 ? `↑${diff}` : `↓${-diff}` };
+    if (deltaTimer) clearTimeout(deltaTimer);
+    deltaTimer = setTimeout(() => {
+      rankDelta.value = null;
+    }, 2400);
+  }
+  lastRank = { board: d.board, rank };
+  void nextTick(updateInk);
+});
+
 async function load() {
   if (!auth.user) {
     data.value = null;
@@ -95,6 +135,12 @@ function switchBoard(b: BoardType) {
 
 onMounted(() => {
   if (auth.user) void load();
+  window.addEventListener('resize', updateInk);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('resize', updateInk);
+  if (deltaTimer) clearTimeout(deltaTimer);
 });
 
 watch(
@@ -126,7 +172,8 @@ watch(
       <template v-else>
         <!-- 5 个榜单 Tab：吸顶横向滑动 -->
         <div class="board-tabs">
-          <div class="seg board-seg" role="tablist" aria-label="榜单类型">
+          <div ref="segRef" class="seg board-seg" role="tablist" aria-label="榜单类型">
+            <i class="seg-ink" :style="inkStyle" aria-hidden="true" />
             <button
               v-for="b in BOARDS"
               :key="b.key"
@@ -175,7 +222,7 @@ watch(
 
         <div v-if="loading && !data" class="skeleton" style="height: 420px" />
 
-        <div v-else-if="data" class="board-grid">
+        <div v-else-if="data" :key="board + '|' + data.updatedAt" class="board-grid">
           <!-- 榜单列表：前三名领奖台 + 其余名次 -->
           <section class="card list-card">
             <div v-if="data.list.length === 0" class="empty" style="padding: 34px 10px">
@@ -215,7 +262,7 @@ watch(
               </div>
 
               <div v-if="restList.length" class="lb-list">
-                <div v-for="e in restList" :key="e.user.id" class="lb-row" :class="{ me: e.isMe }">
+                <div v-for="(e, ri) in restList" :key="e.user.id" class="lb-row" :class="{ me: e.isMe }" :style="{ '--i': ri }">
                   <span class="rk" :class="e.rank <= 3 ? `r${e.rank}` : ''">{{ e.rank }}</span>
                   <UserAvatar :name="e.user.name" :color="e.user.avatarColor" :src="e.user.avatar" :size="34" />
                   <span class="who grow">
@@ -296,9 +343,12 @@ watch(
     </div>
 
     <!-- 手机端吸底条：我的排名 / 未上榜差距 / 已关闭公开上榜提醒（桌面端隐藏） -->
-    <div v-if="auth.user && data && (!data.visible || data.me)" class="my-bar">
+    <div v-if="auth.user && data && (!data.visible || data.me)" :key="board + '|' + data.updatedAt" class="my-bar">
       <template v-if="data.visible && data.me">
-        <span class="bar-rk" :class="data.me.rank && data.me.rank <= 3 ? `r${data.me.rank}` : ''">{{ data.me.rank || '—' }}</span>
+        <span class="bar-rank-wrap">
+          <span class="bar-rk" :class="data.me.rank && data.me.rank <= 3 ? `r${data.me.rank}` : ''">{{ data.me.rank || '—' }}</span>
+          <span v-if="rankDelta" class="bar-delta" :class="rankDelta.dir">{{ rankDelta.text }}</span>
+        </span>
         <div class="bar-copy">
           <b class="bar-val">
             {{
@@ -362,12 +412,30 @@ watch(
 }
 
 .board-seg {
+  position: relative;
   display: flex;
   width: 100%;
   overflow-x: auto;
   flex-wrap: nowrap;
   scrollbar-width: none;
   gap: 2px;
+}
+
+.seg-ink {
+  position: absolute;
+  bottom: 3px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--brand);
+  opacity: 0;
+  pointer-events: none;
+  transition: left 0.3s cubic-bezier(0.2, 0.85, 0.3, 1), width 0.3s cubic-bezier(0.2, 0.85, 0.3, 1), opacity 0.2s ease;
+  z-index: 3;
+}
+
+.board-seg button {
+  position: relative;
+  z-index: 2;
 }
 
 .board-seg::-webkit-scrollbar {
@@ -408,6 +476,30 @@ watch(
   gap: 3px;
   min-width: 0;
   text-align: center;
+  animation: podium-up 0.56s cubic-bezier(0.2, 0.85, 0.3, 1.04) both;
+}
+
+.podium-item.p2 {
+  animation-delay: 0.04s;
+}
+
+.podium-item.p1 {
+  animation-delay: 0.16s;
+}
+
+.podium-item.p3 {
+  animation-delay: 0.28s;
+}
+
+@keyframes podium-up {
+  from {
+    opacity: 0;
+    transform: translateY(26px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .pod-ava {
@@ -417,6 +509,30 @@ watch(
   background: #fff;
   padding: 2px;
   flex: none;
+  animation: pod-pop 0.44s cubic-bezier(0.2, 1.45, 0.4, 1) both;
+}
+
+.podium-item.p1 .pod-ava {
+  animation-delay: 0.34s;
+}
+
+.podium-item.p2 .pod-ava {
+  animation-delay: 0.14s;
+}
+
+.podium-item.p3 .pod-ava {
+  animation-delay: 0.42s;
+}
+
+@keyframes pod-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.55);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .pod-ava.s1 {
@@ -441,7 +557,23 @@ watch(
   background: linear-gradient(180deg, #ffe27a 0%, #ffb02e 55%, #f08a00 100%);
   clip-path: polygon(50% 0%, 66% 36%, 100% 14%, 86% 100%, 14% 100%, 0% 14%, 34% 36%);
   filter: drop-shadow(0 3px 4px rgba(240, 138, 0, 0.38));
-  animation: crown-float 2.4s ease-in-out infinite;
+  /* 皇冠先从上方落下「戴」到冠军头上，再轻微浮动 */
+  animation: crown-drop 0.55s cubic-bezier(0.2, 1.45, 0.4, 1) 0.62s both, crown-float 2.4s ease-in-out 1.25s infinite;
+}
+
+@keyframes crown-drop {
+  0% {
+    opacity: 0;
+    transform: translateY(-26px) rotate(-16deg) scale(0.8);
+  }
+  70% {
+    opacity: 1;
+    transform: translateY(3px) rotate(4deg) scale(1.04);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) rotate(0) scale(1);
+  }
 }
 
 @keyframes crown-float {
@@ -651,6 +783,38 @@ watch(
   background: var(--brand-soft);
 }
 
+/* ---------- v4.3 动效：榜单切换淡入、行错峰、吸底条滑入 ---------- */
+.board-grid {
+  animation: board-in 0.3s ease both;
+}
+
+@keyframes board-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.lb-row {
+  animation: row-in 0.32s ease both;
+  animation-delay: calc(var(--i, 0) * 30ms);
+}
+
+@keyframes row-in {
+  from {
+    opacity: 0;
+    transform: translateX(10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
 .rk {
   width: 26px;
   flex: none;
@@ -849,6 +1013,58 @@ watch(
     box-shadow: 0 10px 28px rgba(20, 16, 24, 0.16);
     backdrop-filter: blur(10px);
     -webkit-backdrop-filter: blur(10px);
+    animation: bar-in 0.34s cubic-bezier(0.2, 0.95, 0.3, 1.02) both;
+  }
+
+  @keyframes bar-in {
+    from {
+      opacity: 0;
+      transform: translateY(22px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .bar-rank-wrap {
+    position: relative;
+    display: inline-flex;
+    flex: none;
+  }
+
+  .bar-delta {
+    position: absolute;
+    top: -9px;
+    right: -10px;
+    padding: 1px 5px;
+    border-radius: 999px;
+    font-size: 9.5px;
+    font-weight: 800;
+    line-height: 1.4;
+    color: #fff;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.16);
+    animation: delta-pop 0.42s cubic-bezier(0.2, 1.6, 0.4, 1) both;
+  }
+
+  .bar-delta.up {
+    background: #16a34a;
+  }
+
+  .bar-delta.down {
+    background: var(--ink-3);
+  }
+
+  @keyframes delta-pop {
+    from {
+      opacity: 0;
+      transform: translateY(6px) scale(0.5);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
   }
 
   .bar-rk {

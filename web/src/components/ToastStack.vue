@@ -47,14 +47,26 @@ import { toasts } from '@/stores/toast';
   background: rgba(225, 29, 72, 0.95);
 }
 
-.toast-enter-active,
-.toast-leave-active {
-  transition: opacity 0.2s ease, transform 0.2s ease;
+.toast-enter-active {
+  transition: opacity 0.22s ease, transform 0.3s cubic-bezier(0.2, 1.3, 0.4, 1);
 }
 
-.toast-enter-from,
+.toast-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+  position: absolute;
+}
+
+.toast-enter-from {
+  opacity: 0;
+  transform: translateY(-16px) scale(0.9);
+}
+
 .toast-leave-to {
   opacity: 0;
-  transform: translateY(-8px);
+  transform: translateY(-10px) scale(0.95);
+}
+
+.toast-move {
+  transition: transform 0.24s ease;
 }
 </style>

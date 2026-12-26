@@ -5,6 +5,7 @@ import { api, ApiError } from '@/api/client';
 import type { BodyRecord, StatsSummary, TrendResponse } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
 import ConfirmDialog from '@/components/ConfirmDialog.vue';
+import CountUp from '@/components/CountUp.vue';
 import DailyTip from '@/components/DailyTip.vue';
 import { toast } from '@/stores/toast';
 import { formatDateCN, todayLocal, weekdayCN, weekdayIndex } from '@/lib/format';
@@ -479,19 +480,19 @@ function saveReportImage() {
         <div class="kpis">
           <div class="kpi card">
             <span class="kpi-label">{{ kpiRangeLabel }}正式打卡</span>
-            <b class="kpi-value">{{ kpiCount }}<small> 次</small></b>
+            <b class="kpi-value"><CountUp :value="kpiCount" /><small> 次</small></b>
             <span v-if="range === 'week' && countDelta" class="kpi-delta" :class="countDelta.dir">{{ countDelta.text }}</span>
             <span class="kpi-sub" :title="`含补卡 ${summary?.stats.makeupDays ?? 0} 天`">累计 {{ summary?.stats.totalCount ?? 0 }} 天</span>
           </div>
           <div class="kpi card">
             <span class="kpi-label">{{ kpiRangeLabel }}训练总时长</span>
-            <b class="kpi-value">{{ kpiMinutes }}<small> 分钟</small></b>
+            <b class="kpi-value"><CountUp :value="kpiMinutes" /><small> 分钟</small></b>
             <span v-if="range === 'week' && minutesDelta" class="kpi-delta" :class="minutesDelta.dir">{{ minutesDelta.text }}</span>
             <span class="kpi-sub" title="累计总时长（含补卡）">累计 {{ summary?.stats.totalMinutes ?? 0 }} 分钟</span>
           </div>
           <div class="kpi card">
             <span class="kpi-label">当前连续</span>
-            <b class="kpi-value">{{ summary?.stats.currentStreak ?? 0 }}<small> 天</small></b>
+            <b class="kpi-value"><CountUp :value="summary?.stats.currentStreak ?? 0" /><small> 天</small></b>
             <span class="kpi-sub">最长连续 {{ summary?.stats.longestStreak ?? 0 }} 天</span>
           </div>
         </div>
@@ -511,7 +512,7 @@ function saveReportImage() {
             </div>
             <template v-else>
               <div class="bars" :class="{ dense: range === 'month' }">
-                <div v-for="b in bars" :key="b.date" class="bar" :class="{ today: b.today }" :title="`${b.date} · ${b.minutes} 分钟`">
+                <div v-for="(b, bi) in bars" :key="b.date" class="bar" :class="{ today: b.today }" :style="{ '--i': bi }" :title="`${b.date} · ${b.minutes} 分钟`">
                   <span class="bar-val">{{ range === 'week' ? b.minutes : '' }}</span>
                   <span class="bar-fill" :style="{ height: `${b.height}%` }" />
                   <span class="bar-day">{{ b.showLabel ? b.dayLabel : '' }}</span>
@@ -548,8 +549,19 @@ function saveReportImage() {
 
               <div v-if="chartPoints" class="chart-wrap">
                 <svg :viewBox="`0 0 ${chartPoints.W} ${chartPoints.H}`" class="weight-svg" role="img" aria-label="体重趋势折线图">
-                  <polyline :points="chartPoints.polyline" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
-                  <circle v-for="p in chartPoints.pts" :key="p.record.id" :cx="p.x" :cy="p.y" r="3" fill="#fff" stroke="var(--brand)" stroke-width="2" />
+                  <polyline class="weight-line" :points="chartPoints.polyline" fill="none" stroke="var(--brand)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+                  <circle
+                    v-for="(p, pi) in chartPoints.pts"
+                    :key="p.record.id"
+                    class="weight-pt"
+                    :style="{ '--i': pi }"
+                    :cx="p.x"
+                    :cy="p.y"
+                    r="3"
+                    fill="#fff"
+                    stroke="var(--brand)"
+                    stroke-width="2"
+                  />
                 </svg>
                 <div class="row between">
                   <span class="tiny muted">{{ formatDateCN(chartPoints.pts[0].record.recordDate) }} · {{ chartPoints.pts[0].record.weightKg }} kg</span>
@@ -602,9 +614,9 @@ function saveReportImage() {
             <span class="tiny muted">{{ heatSummary ? `打卡 ${heatSummary.days} 天 · 共 ${heatSummary.minutes} 分钟` : '加载中…' }}</span>
           </div>
           <div v-if="heat" class="heat-grid" role="img" aria-label="近 13 周每日训练时长热力图">
-            <template v-for="c in heatCells" :key="c.key">
+            <template v-for="(c, ci) in heatCells" :key="c.key">
               <span v-if="c.blank" class="heat-cell blank" />
-              <span v-else class="heat-cell" :class="`lv-${c.level}`" :title="`${c.date} · ${c.minutes} 分钟`" />
+              <span v-else class="heat-cell" :class="`lv-${c.level}`" :style="{ '--i': ci }" :title="`${c.date} · ${c.minutes} 分钟`" />
             </template>
           </div>
           <div v-else class="skeleton" style="height: 110px" />
@@ -1302,5 +1314,101 @@ function saveReportImage() {
   display: flex;
   gap: 10px;
   margin-top: 4px;
+}
+
+/* ---------- v4.3 动效：柱状图生长 / 折线描边 / 热力图淡入 / 战报弹入 ---------- */
+.bar-fill {
+  transform-origin: bottom center;
+  animation: bar-grow 0.52s cubic-bezier(0.22, 0.85, 0.3, 1) both;
+  animation-delay: calc(var(--i, 0) * 26ms);
+}
+
+@keyframes bar-grow {
+  from {
+    transform: scaleY(0);
+    opacity: 0.4;
+  }
+  to {
+    transform: scaleY(1);
+    opacity: 1;
+  }
+}
+
+.bar-val {
+  animation: bar-val-in 0.3s ease both;
+  animation-delay: calc(0.25s + var(--i, 0) * 26ms);
+}
+
+@keyframes bar-val-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.weight-line {
+  stroke-dasharray: 900;
+  stroke-dashoffset: 900;
+  animation: line-draw 0.9s ease-out 0.1s forwards;
+}
+
+@keyframes line-draw {
+  to { stroke-dashoffset: 0; }
+}
+
+.weight-pt {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: pt-pop 0.32s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+  animation-delay: calc(0.35s + var(--i, 0) * 55ms);
+}
+
+@keyframes pt-pop {
+  from { opacity: 0; transform: scale(0); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.heat-cell:not(.blank) {
+  animation: heat-in 0.32s ease both;
+  animation-delay: calc(var(--i, 0) * 6ms);
+  transition: transform 0.15s ease, filter 0.15s ease;
+}
+
+.heat-cell:not(.blank):hover {
+  transform: scale(1.22);
+  filter: brightness(1.06);
+  position: relative;
+  z-index: 1;
+}
+
+@keyframes heat-in {
+  from {
+    opacity: 0;
+    transform: scale(0.5);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+/* 战报弹层：卡片弹入 */
+.wr-sheet {
+  animation: wr-in 0.3s cubic-bezier(0.2, 1.2, 0.4, 1) both;
+}
+
+@keyframes wr-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .heat-cell:not(.blank):hover {
+    transform: none;
+  }
 }
 </style>

@@ -43,7 +43,7 @@ const current = computed(() => String(route.meta.nav || 'home'));
     bottom: 0;
     z-index: 70;
     display: grid;
-    grid-template-columns: repeat(5, 1fr);
+    grid-template-columns: repeat(4, 1fr);
     align-items: center;
     height: calc(var(--tab-h) + env(safe-area-inset-bottom));
     padding-bottom: env(safe-area-inset-bottom);
@@ -69,8 +69,23 @@ const current = computed(() => String(route.meta.nav || 'home'));
     font-weight: 600;
   }
 
+  .tab :deep(svg) {
+    transition: transform 0.18s ease;
+  }
+
+  .tab:active :deep(svg) {
+    transform: scale(0.88);
+  }
+
   .tab.on :deep(svg) {
     color: var(--brand);
+    animation: tab-pop 0.36s cubic-bezier(0.2, 1.5, 0.4, 1) both;
+  }
+
+  @keyframes tab-pop {
+    0% { transform: translateY(0) scale(1); }
+    45% { transform: translateY(-4px) scale(1.16); }
+    100% { transform: translateY(0) scale(1); }
   }
 }
 </style>

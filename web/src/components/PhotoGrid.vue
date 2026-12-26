@@ -104,6 +104,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   height: 100%;
   object-fit: cover;
   display: block;
+  animation: pg-img-in 0.42s ease both;
+}
+
+@keyframes pg-img-in {
+  from {
+    opacity: 0;
+    transform: scale(1.05);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .pgf-enter-active,
@@ -139,6 +151,18 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
   box-shadow: var(--shadow-3);
   cursor: default;
   background: #111;
+  animation: pg-zoom 0.28s cubic-bezier(0.2, 0.9, 0.3, 1.04) both;
+}
+
+@keyframes pg-zoom {
+  from {
+    opacity: 0;
+    transform: scale(0.84);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 
 .pg-close {
@@ -158,6 +182,10 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey));
 
 .pg-close:hover {
   background: rgba(255, 255, 255, 0.28);
+}
+
+.pg-viewer .pg-close {
+  animation: pg-zoom 0.3s ease 0.08s both;
 }
 
 @media (max-width: 640px) {
