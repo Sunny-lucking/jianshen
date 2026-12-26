@@ -29,6 +29,8 @@
 | 举报与管理后台 | 动态流每条可举报（同一用户对同一动态只保留一条举报，重复提交视为更新）；`/fit/admin` 口令页可查看举报（作者/内容/照片/定位/举报人/原因）并「下架该动态 / 忽略举报 / 恢复显示」，查看与处理意见反馈，以及「运营数据」Tab（12 个指标卡：累计用户 / 近 7 天新用户 / 今日打卡人数次数 / 近 7 天打卡与活跃 / 累计正式打卡 / 补卡 / 公开动态 / 点赞 / 快捷回应 / 待处理举报 / 新反馈 + 最近 7 天每日打卡条形）；被下架动态不出现在公开动态流、不可再被点赞/举报，作者自己的记录不受影响 |
 | 协议 | 用户协议、隐私政策与健康免责声明（游客可访问） |
 
+> **v4.4 头部换成与「小账本」同款的共享头部（已上线）**：顶栏改为 `@peigexing/auth-kit/vue` 的共享 `AppHeader`（从 `D:\study\shared-auth` 构建，与小账本同源）——左侧方形字标（珊瑚红渐变，每 11 秒轻翻一次）+「每日健身打卡」+ 副标题「每天动一动，把健身变成习惯」；右侧改为「任意门 · 探索更多」面板（玩游戏 / 看资讯 / 用工具分组宫格，含小账本、每日健身打卡、听文等，手机为底部抽屉、桌面在顶栏右侧展开）+ 游客「登录」文字 / 已登录头像（→ `/me`），不再在头部显示共享 AuthButton（昵称与退出；退出登录仍在「我的」）；桌面端（≥900px）保留 今日 / 日历 / 排行 / 统计 导航胶囊，顺手修正 `/stats` 时「统计」不点亮的问题；手机端导航仍由底部 4 列 Tab 承担。
+>
 > **v4.3 动效体验增强（已上线）**：① 高频反馈：按钮按下水波（`.btn` 全局 ripple）、点赞爱心弹跳 + 6 颗粒子、回应 chip 弹跳 + 计数翻滚、照片灯箱缩放淡入；② 数字与图表：连续天数 / 统计 KPI / 我的四项成绩 / 目标进度百分比数字滚动（`CountUp.vue`）、柱状图错峰生长、体重折线描边 + 数据点弹出、热力图逐格淡入 + 悬停放大；③ 荣誉与成就：前三名领奖台升起 + 皇冠落下再浮动、已解锁徽章扫光、未解锁进度条填充、吸底「我的排名」条滑入 + 名次变化 `↑N` / `↓N` 提示；④ 转场与细节：底部弹层上滑入 / 下滑出（桌面缩放淡出）、打卡弹层收起 ~200ms 后再弹庆祝、成就/徽章错峰弹入、骨架屏 shimmer、顶栏滚动阴影、底部 Tab 图标弹跳（Tab 修正为 4 列）、动态流卡片错峰 `fade-up`、表单错误抖动、Toast 弹性进出、页面路由淡入；⑤ 全站 `prefers-reduced-motion: reduce` 降级（加载圈除外），统一动效时长（150 / 220 / 320ms）与缓动。
 >
 > **v4.2 排行榜与「我的」页面视觉升级（已上线）**：① 排行榜：前三名领奖台（第 1 名居中金色皇冠 + 最高台座，2 / 3 名两侧）、5 个榜单 Tab 吸顶横向滑动、手机端「我的排名」吸底条（名次 + 成绩 + 差距 + 去打卡，关闭上榜时提示去开启）；② 我的：个人主页化头部（大头像 + 连续天数火焰徽章 + 目标标签 + 打卡宣言 + 四项成绩速览）、目标体重进度条（起点 → 当前 → 目标，百分比 + 还差 X kg）、成就墙 3 列徽章网格（已解锁彩色 / 未解锁灰态 + 进度条 + current/target + 顶部总进度）；③ `/achievements` 返回每枚徽章 `progress`。
@@ -55,7 +57,7 @@ fitness/
 └── web/
     └── src/
         ├── api/client.ts        业务接口封装（前缀 /fit/api，401 自动弹登录窗）
-        ├── components/          AppHeader、MobileTabBar、TodayCard、FeedCard、PhotoGrid（照片网格+灯箱）、CheckinSheet、**CelebrateDialog（打卡成功 / 里程碑庆祝弹窗）**、**DailyTip（今日小贴士）**、ConfirmDialog、ReportDialog、UserAvatar、AppIcon、ToastStack
+        ├── components/          MobileTabBar、TodayCard、FeedCard、PhotoGrid（照片网格+灯箱）、CheckinSheet、**CelebrateDialog（打卡成功 / 里程碑庆祝弹窗）**、**DailyTip（今日小贴士）**、ConfirmDialog、ReportDialog、UserAvatar、AppIcon、ToastStack
         ├── views/               HomeView、CalendarView、StatsView、LeaderboardView、MeView、TermsView
         ├── router/              路由 + 需登录页面自动弹共享 LoginSheet
         ├── lib/format.ts        日期 / 相对时间工具
@@ -64,6 +66,7 @@ fitness/
         ├── lib/lastCheckin.ts   上次打卡记录（本地记忆，用于弹层预填与快速打卡）
         ├── lib/tips.ts          今日小贴士内容库（24 条，按日期确定性轮换）
         ├── lib/motion.ts        全局按钮水波动效（installRipple，pointerdown 委托 + 600ms 自动清理）
+        ├── 共享头部：由 @peigexing/auth-kit/vue 的 AppHeader 提供（shared-auth/src/vue/AppHeader.vue、HeaderActions.vue、ExploreMenu.vue、SharedIcon.vue、UserAvatar.vue、channels.ts），本仓库不再保留 components/AppHeader.vue
         ├── components/CountUp.vue  数字滚动组件（rAF + easeOutCubic，支持 reduced-motion 直出）
         └── styles/global.css    设计系统（培歌行主题令牌）
 ```
