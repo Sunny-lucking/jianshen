@@ -1,15 +1,22 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
-import { AppHeader, LoginSheet } from '@peigexing/auth-kit/vue';
+import { AppHeader, LoginSheet, type HeaderBrand } from '@peigexing/auth-kit/vue';
 import MobileTabBar from '@/components/MobileTabBar.vue';
 import ToastStack from '@/components/ToastStack.vue';
 
 const route = useRoute();
 const showFooter = computed(() => !route.meta.bare);
 
-// 共享头部（@peigexing/auth-kit/vue 的 AppHeader，与「小账本」同款）：品牌 + 桌面导航 + 任意门/头像
-const brand = { mark: '健', name: '每日健身打卡', sub: '每天动一动，把健身变成习惯', ariaLabel: '每日健身打卡首页' };
+// 共享头部（@peigexing/auth-kit/vue 的 AppHeader，与「小账本」同款；左上角培歌行标识参考「黄金矿工 / 来找茬」）：
+// 左品牌 = 字标「健」+ 培歌行 / 每日健身打卡 · FITNESS，点击回主站；右任意门 / 登录 / 头像
+const brand: HeaderBrand = {
+  mark: '健',
+  name: '培歌行',
+  sub: '每日健身打卡 · FITNESS',
+  ariaLabel: '培歌行首页',
+  to: 'https://123.249.108.2',
+};
 const navs = [
   { key: 'home', label: '今日', to: '/' },
   { key: 'calendar', label: '日历', to: '/calendar' },
