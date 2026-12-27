@@ -1,5 +1,6 @@
 import type {
   Achievement,
+  BadgeCategory,
   BoardType,
   BodyRecord,
   CheckinResult,
@@ -63,7 +64,7 @@ export const api = {
     request<{ profile: FitnessProfile }>('/me/profile', { method: 'PUT', body }),
   updateSettings: (body: Partial<Record<'remindEnabled' | 'remindTime' | 'leaderboardVisible' | 'feedVisible', unknown>>) =>
     request<{ settings: FitnessSettings }>('/me/settings', { method: 'PUT', body }),
-  achievements: () => request<{ badges: Achievement[] }>('/achievements'),
+  achievements: () => request<{ badges: Achievement[]; categories: BadgeCategory[] }>('/achievements'),
   /** 提交意见反馈（内容 1–500 字，联系方式选填；同一用户 30 秒内只能提交一次） */
   sendFeedback: (body: { content: string; contact?: string; page?: string }) =>
     request<{ ok: boolean }>('/feedback', { method: 'POST', body }),

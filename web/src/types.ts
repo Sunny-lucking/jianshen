@@ -176,10 +176,19 @@ export interface Achievement {
   code: string;
   title: string;
   desc: string;
+  /** 成就分类 key（total / streak / minutes / period / type / habit / photo / location / notes / variety） */
+  category?: string;
+  /** 徽章图标（AppIcon 名称） */
+  icon?: string;
   unlocked: boolean;
   unlockedAt: string | null;
   /** 成就进度（未解锁时展示进度条与 current/target） */
   progress?: { current: number; target: number };
+}
+
+export interface BadgeCategory {
+  key: string;
+  label: string;
 }
 
 export interface StatsSummary {

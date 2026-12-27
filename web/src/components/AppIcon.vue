@@ -30,6 +30,8 @@ const ICONS: Record<string, string> = {
   play: '<path d="M7 5.5v13l11-6.5-11-6.5Z"/>',
   pause: '<path d="M8 5v14M16 5v14"/>',
   bulb: '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2h5c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/>',
+  image: '<rect x="3.5" y="5" width="17" height="14.5" rx="2.5"/><circle cx="8.6" cy="9.4" r="1.4"/><path d="m4.5 16.5 4.6-4.4 3.6 3.6 2.4-1.7 3.9 3.6"/>',
+  sparkles: '<path d="M11 3.5 12.7 8 17 9.7l-4.3 1.7L11 16l-1.7-4.6L5 9.7 9.3 8 11 3.5Z"/><path d="m18 14.5.9 2.3 2.3.9-2.3.9-.9 2.3-.9-2.3-2.3-.9 2.3-.9.9-2.3Z"/>',
 };
 
 const html = computed(() => ICONS[props.name] || ICONS.home);

@@ -48,7 +48,10 @@ const shareText = computed(() => {
   if (isMilestone.value) lines.push(`我已连续打卡 ${props.streak} 天，达成连续 ${props.milestone} 天里程碑！`);
   else lines.push(`今天完成打卡，已连续 ${props.streak} 天！`);
   if (checkinLine.value) lines.push(checkinLine.value);
-  if (props.unlocked.length) lines.push(`新解锁成就：${props.unlocked.map((b) => b.title).join('、')}`);
+  if (props.unlocked.length) {
+    const names = props.unlocked.slice(0, 4).map((b) => b.title).join('、');
+    lines.push(`新解锁成就：${names}${props.unlocked.length > 4 ? ` 等 ${props.unlocked.length} 枚` : ''}`);
+  }
   lines.push('一起来每日健身打卡 → https://123.249.108.2/fit/');
   return lines.join('\n');
 });
@@ -223,9 +226,9 @@ watch(
           <p v-if="checkinLine && !isMilestone" class="cel-checkin">{{ checkinLine }}</p>
 
           <div v-if="unlocked.length" class="cel-badges">
-            <span class="cel-badges-label">新解锁成就</span>
+            <span class="cel-badges-label">新解锁成就 · {{ unlocked.length }} 枚</span>
             <div class="cel-badge-list">
-              <div v-for="(b, i) in unlocked" :key="b.code" class="cel-badge" :style="{ '--i': i }">
+              <div v-for="(b, i) in unlocked.slice(0, 4)" :key="b.code" class="cel-badge" :style="{ '--i': i }">
                 <span class="cel-badge-ic"><AppIcon name="trophy" :size="15" /></span>
                 <span class="cel-badge-copy">
                   <b>{{ b.title }}</b>
@@ -233,6 +236,7 @@ watch(
                 </span>
               </div>
             </div>
+            <span v-if="unlocked.length > 4" class="cel-badges-more">还有 {{ unlocked.length - 4 }} 枚新成就已一起点亮，去「我的 → 成就墙」查看</span>
           </div>
 
           <div class="cel-actions">
@@ -423,6 +427,12 @@ watch(
   display: flex;
   flex-direction: column;
   gap: 8px;
+}
+
+.cel-badges-more {
+  font-size: 11px;
+  color: var(--ink-3);
+  line-height: 1.5;
 }
 
 .cel-badge {

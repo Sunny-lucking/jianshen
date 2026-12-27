@@ -1,10 +1,10 @@
 import { Router } from 'express';
 import { asyncRoute } from '../lib/async-route.js';
 import { requireLogin } from '../lib/auth.js';
-import { query } from '../mysql.js';
+import { query, transaction } from '../mysql.js';
 import { ensureUser, normalizeProfile, normalizeSettings, statsView } from '../lib/users.js';
-import { BADGES, GOALS, computeValidStreak } from '../lib/calc.js';
-import { dateInTz, nowIso, weekRange } from '../lib/date.js';
+import { BADGE_CATEGORIES, BADGES, GOALS, computeBadgeValues, unlockAchievements } from '../lib/calc.js';
+import { dateInTz, nowIso } from '../lib/date.js';
 
 export const meApi = Router();
 
@@ -111,8 +111,9 @@ meApi.put(
 );
 
 /**
- * 成就墙：13 枚徽章（已解锁带时间，未解锁 unlocked=false）
+ * 成就墙：100 枚徽章（已解锁带时间，未解锁 unlocked=false），按 10 个分类返回 categories
  * progress：每枚徽章的当前进度 { current, target }（未解锁徽章用于成就墙进度条与数字提示）
+ * 打开时先做一次「懒补发」：把当前已达成但还没发放的徽章补上（老用户升级到 100 枚后立即可见已解锁）
  */
 meApi.get(
   '/achievements',
@@ -120,35 +121,21 @@ meApi.get(
   asyncRoute(async (req, res) => {
     const { profile, stats } = await ensureUser(req.user);
     const today = dateInTz(profile.timezone);
-    const week = weekRange(today);
-    const rows = await query('SELECT badge_code, unlocked_at FROM fit_achievements WHERE user_id = ?', [req.user.id]);
+    const { rows, values } = await transaction(async (conn) => {
+      await unlockAchievements(conn, req.user.id, stats, today);
+      const [r] = await conn.query('SELECT badge_code, unlocked_at FROM fit_achievements WHERE user_id = ?', [req.user.id]);
+      const v = await computeBadgeValues(conn, req.user.id, stats, today);
+      return { rows: r, values: v };
+    });
     const map = new Map(rows.map((r) => [r.badge_code, r.unlocked_at]));
-    // 行为类徽章的累计值（与 unlockAchievements 的统计口径一致：只看正式打卡）
-    const [ex] = await query(
-      `SELECT
-         COALESCE(SUM(CASE WHEN checkin_date BETWEEN ? AND ? THEN 1 ELSE 0 END), 0) AS week_cnt,
-         COALESCE(SUM(CASE WHEN photos IS NOT NULL AND JSON_LENGTH(photos) > 0 THEN 1 ELSE 0 END), 0) AS photo_cnt,
-         COALESCE(SUM(CASE WHEN location <> '' THEN 1 ELSE 0 END), 0) AS loc_cnt,
-         COALESCE(SUM(CASE WHEN SUBSTRING(created_at, 12, 2) IN ('16','17','18','19','20','21','22') THEN 1 ELSE 0 END), 0) AS early_cnt,
-         COALESCE(SUM(CASE WHEN DAYOFWEEK(checkin_date) IN (1, 7) THEN 1 ELSE 0 END), 0) AS weekend_cnt
-       FROM fit_checkins
-      WHERE user_id = ? AND is_makeup = 0`,
-      [week.start, week.end, req.user.id],
-    );
-    const values = {
-      streak: computeValidStreak(stats, today),
-      total: Number(stats.total_days) || 0,
-      week: Number(ex?.week_cnt) || 0,
-      photo: Number(ex?.photo_cnt) || 0,
-      location: Number(ex?.loc_cnt) || 0,
-      early: Number(ex?.early_cnt) || 0,
-      weekend: Number(ex?.weekend_cnt) || 0,
-    };
     res.json({
+      categories: BADGE_CATEGORIES,
       badges: BADGES.map((b) => ({
         code: b.code,
         title: b.title,
         desc: b.desc,
+        category: b.category,
+        icon: b.icon,
         unlocked: map.has(b.code),
         unlockedAt: map.get(b.code) || null,
         progress: { current: Math.min(b.target, values[b.metric] || 0), target: b.target },

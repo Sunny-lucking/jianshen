@@ -37,22 +37,25 @@ const unlockedPct = computed(() => (badges.value.length ? Math.round((unlockedCo
 /** 当前有效连续天数（头像旁连续徽章 / 个人主页头部用） */
 const streak = computed(() => Number(me.value?.stats?.currentStreak) || 0);
 
-/** 成就徽章图标（沿用站内线性图标，按徽章语义挑选） */
-const BADGE_ICON: Record<string, string> = {
-  first_checkin: 'check',
-  streak_3: 'flame',
-  streak_7: 'flame',
-  streak_30: 'flame',
-  streak_100: 'flame',
-  total_10: 'trophy',
-  total_50: 'trophy',
-  total_100: 'trophy',
-  week_3: 'calendar',
-  early_bird: 'clock',
-  weekend_5: 'flag',
-  photo_10: 'play',
-  location_5: 'pin',
-};
+/* ---------- 成就墙（100 枚 / 10 个分类） ---------- */
+// 当前筛选的分类（'all' = 全部，按分类分组展示；其余为单个分类）
+const achCat = ref('all');
+// 服务端返回的分类顺序与文案（累计打卡 / 连续打卡 / 训练时长 / ...）
+const badgeCategories = ref<{ key: string; label: string }[]>([]);
+const achGroups = computed(() => {
+  const cats = badgeCategories.value.length
+    ? badgeCategories.value
+    : Array.from(new Set(badges.value.map((b) => b.category || 'other'))).map((key) => ({ key, label: key }));
+  return cats
+    .map((c) => {
+      const items = badges.value.filter((b) => (b.category || 'other') === c.key);
+      return { key: c.key, label: c.label, items, done: items.filter((b) => b.unlocked).length };
+    })
+    .filter((g) => g.items.length > 0);
+});
+const visibleAchGroups = computed(() =>
+  achCat.value === 'all' ? achGroups.value : achGroups.value.filter((g) => g.key === achCat.value),
+);
 
 function achPct(b: Achievement): number {
   const cur = b.progress?.current ?? 0;
@@ -105,6 +108,9 @@ async function load() {
     const [m, b] = await Promise.all([api.me(), api.achievements()]);
     me.value = m;
     badges.value = b.badges;
+    badgeCategories.value = b.categories || [];
+    // 若当前选中的分类已不存在（例如服务端分类调整），回到「全部」
+    if (achCat.value !== 'all' && !b.categories.some((c) => c.key === achCat.value)) achCat.value = 'all';
     armed.value = false;
     await nextTick();
     requestAnimationFrame(() => {
@@ -130,6 +136,8 @@ watch(
     else if (old) {
       me.value = null;
       badges.value = [];
+      badgeCategories.value = [];
+      achCat.value = 'all';
       armed.value = false;
       editOpen.value = false;
       feedbackOpen.value = false;
@@ -393,29 +401,57 @@ async function logout() {
           <section class="card badge-card">
             <div class="row between">
               <span class="card-title">成就墙</span>
-              <span class="tiny muted">已解锁 <b class="ach-count">{{ unlockedCount }}</b> / {{ badges.length || 13 }}</span>
+              <span class="tiny muted">已解锁 <b class="ach-count">{{ unlockedCount }}</b> / {{ badges.length || 100 }}</span>
             </div>
             <div class="badge-overall" role="progressbar" :aria-valuenow="unlockedPct" aria-valuemin="0" aria-valuemax="100" aria-label="成就解锁进度"><i :style="{ width: armed ? `${unlockedPct}%` : '0%' }" /></div>
-            <div class="badges-grid">
-              <div
-                v-for="(b, bi) in badges"
-                :key="b.code"
-                class="ach"
-                :class="{ lock: !b.unlocked, done: b.unlocked }"
-                :style="{ '--i': bi }"
-                :title="`${b.desc}${b.unlocked ? '（已解锁）' : `（进度 ${b.progress?.current ?? 0}/${b.progress?.target ?? 0}）`}`"
+
+            <!-- 分类筛选胶囊：全部 + 10 个分类（各带 已解锁/总数） -->
+            <div class="ach-tabs" role="tablist" aria-label="成就分类">
+              <button type="button" role="tab" class="ach-tab" :class="{ on: achCat === 'all' }" :aria-selected="achCat === 'all'" @click="achCat = 'all'">
+                全部 <small>{{ unlockedCount }}/{{ badges.length }}</small>
+              </button>
+              <button
+                v-for="g in achGroups"
+                :key="g.key"
+                type="button"
+                role="tab"
+                class="ach-tab"
+                :class="{ on: achCat === g.key }"
+                :aria-selected="achCat === g.key"
+                @click="achCat = g.key"
               >
-                <span class="ach-dot"><AppIcon :name="BADGE_ICON[b.code] || 'trophy'" :size="20" /></span>
-                <span class="ach-name">{{ b.title }}</span>
-                <template v-if="!b.unlocked">
-                  <span class="ach-prog"><i :style="{ width: armed ? `${achPct(b)}%` : '0%' }" /></span>
-                  <span class="ach-num">{{ b.progress?.current ?? 0 }} / {{ b.progress?.target ?? 0 }}</span>
-                </template>
-                <span v-else class="ach-done"><AppIcon name="check" :size="10" /> 已解锁</span>
+                {{ g.label }} <small>{{ g.done }}/{{ g.items.length }}</small>
+              </button>
+            </div>
+
+            <!-- 分类分组：全部时显示每组标题，选中某分类时只显示该组 -->
+            <div v-for="g in visibleAchGroups" :key="g.key" class="ach-group">
+              <div v-if="achCat === 'all'" class="ach-group-head">
+                <span class="ach-group-title">{{ g.label }}</span>
+                <span class="tiny muted">{{ g.done }} / {{ g.items.length }}</span>
+              </div>
+              <div class="badges-grid">
+                <div
+                  v-for="(b, bi) in g.items"
+                  :key="b.code"
+                  class="ach"
+                  :class="{ lock: !b.unlocked, done: b.unlocked }"
+                  :style="{ '--i': Math.min(bi, 12) }"
+                  :title="`${b.desc}${b.unlocked ? '（已解锁）' : `（进度 ${b.progress?.current ?? 0}/${b.progress?.target ?? 0}）`}`"
+                >
+                  <span class="ach-dot"><AppIcon :name="b.icon || 'trophy'" :size="19" /></span>
+                  <span class="ach-name">{{ b.title }}</span>
+                  <template v-if="!b.unlocked">
+                    <span class="ach-prog"><i :style="{ width: armed ? `${achPct(b)}%` : '0%' }" /></span>
+                    <span class="ach-num">{{ b.progress?.current ?? 0 }} / {{ b.progress?.target ?? 0 }}</span>
+                  </template>
+                  <span v-else class="ach-done"><AppIcon name="check" :size="10" /> 已解锁</span>
+                </div>
               </div>
             </div>
+
             <span class="tiny muted">
-              首次打卡、连续 3 / 7 / 30 / 100 天、累计 10 / 50 / 100 天、本周 3 练、早起打卡（7 点前）、周末累计 5 天、带照片 10 次、带定位 5 次；解锁后永久保留，补卡不计入。
+              共 {{ badges.length || 100 }} 枚成就，分 {{ achGroups.length || 10 }} 类：累计打卡、连续打卡、训练时长、周期坚持、训练类型、习惯时刻、影像记录、足迹打卡、记录达人、多面手；解锁后永久保留，补卡不计入。
             </span>
           </section>
 
@@ -1395,5 +1431,122 @@ async function logout() {
 @keyframes badge-sheen {
   0% { left: -70%; }
   100% { left: 140%; }
+}
+
+/* ---------- 成就墙 100 枚：分类胶囊 + 分组 + 紧凑徽章 ---------- */
+.ach-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 6px;
+  overflow-x: auto;
+  padding: 2px 2px 4px;
+  margin: 0 -2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.ach-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.ach-tab {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  color: var(--ink-2);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.ach-tab small {
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--ink-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.ach-tab:hover {
+  border-color: var(--brand);
+  color: var(--brand-dark);
+}
+
+.ach-tab:active {
+  transform: scale(0.95);
+}
+
+.ach-tab.on {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+  color: var(--brand-dark);
+}
+
+.ach-tab.on small {
+  color: var(--brand-dark);
+  opacity: 0.75;
+}
+
+.ach-group + .ach-group {
+  margin-top: 10px;
+}
+
+.ach-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 2px 2px 5px;
+}
+
+.ach-group-title {
+  position: relative;
+  padding-left: 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.4;
+}
+
+.ach-group-title::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 12px;
+  border-radius: 2px;
+  background: var(--brand);
+  transform: translateY(-50%);
+}
+
+/* 100 枚徽章：卡片略紧凑，3 列网格 */
+.badges-grid {
+  gap: 7px;
+}
+
+.ach {
+  padding: 8px 4px 7px;
+  gap: 3px;
+  border-radius: 11px;
+}
+
+.ach-dot {
+  width: 36px;
+  height: 36px;
+  margin-bottom: 1px;
+}
+
+.ach-name {
+  font-size: 11px;
+}
+
+.ach-num {
+  font-size: 9.5px;
 }
 </style>
