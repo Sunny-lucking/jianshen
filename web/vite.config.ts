@@ -29,6 +29,8 @@ export default defineConfig(({ mode }) => {
         '/api': { target: authTarget, changeOrigin: true },
         // 主站上传的头像等静态资源
         '/uploads': { target: authTarget, changeOrigin: true },
+        // 主站托管的阿里云一键登录 H5 SDK（/vendor/numberAuth-web-sdk.js）
+        '/vendor': { target: authTarget, changeOrigin: true },
         // 健身业务接口走 fitness 后端（统一前缀 /fit/api，本地与线上路径一致）
         '/fit/api': { target: apiTarget, changeOrigin: true },
         // 打卡照片（/fit/uploads/xxx.jpg 由 fitness 后端静态托管）
