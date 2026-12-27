@@ -1,14 +1,19 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useRoute } from 'vue-router';
+import { useMessagesStore } from '@peigexing/auth-kit/vue';
 import AppIcon from './AppIcon.vue';
 
 const route = useRoute();
+const messages = useMessagesStore();
+// 聊天页有自己的输入区，底部 Tab 隐藏（与主站一致）
+const hidden = computed(() => route.name === 'message-thread');
 
 const tabs = [
   { key: 'home', to: '/', label: '今日', icon: 'home' },
   { key: 'calendar', to: '/calendar', label: '日历', icon: 'calendar' },
   { key: 'leaderboard', to: '/leaderboard', label: '排行', icon: 'trophy' },
+  { key: 'messages', to: '/messages', label: '消息', icon: 'chat', badge: true },
   { key: 'me', to: '/me', label: '我的', icon: 'user' },
 ];
 
@@ -16,7 +21,7 @@ const current = computed(() => String(route.meta.nav || 'home'));
 </script>
 
 <template>
-  <nav class="tabbar" aria-label="底部导航">
+  <nav v-if="!hidden" class="tabbar" aria-label="底部导航">
     <RouterLink
       v-for="t in tabs"
       :key="t.key"
@@ -26,6 +31,7 @@ const current = computed(() => String(route.meta.nav || 'home'));
     >
       <AppIcon :name="t.icon" :size="22" />
       <span>{{ t.label }}</span>
+      <i v-if="t.badge && messages.unread > 0" class="tab-badge">{{ messages.unread > 99 ? '99+' : messages.unread }}</i>
     </RouterLink>
   </nav>
 </template>
@@ -43,7 +49,7 @@ const current = computed(() => String(route.meta.nav || 'home'));
     bottom: 0;
     z-index: 70;
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: repeat(5, 1fr);
     align-items: center;
     height: calc(var(--tab-h) + env(safe-area-inset-bottom));
     padding-bottom: env(safe-area-inset-bottom);
@@ -53,6 +59,7 @@ const current = computed(() => String(route.meta.nav || 'home'));
   }
 
   .tab {
+    position: relative;
     display: flex;
     flex-direction: column;
     align-items: center;
@@ -67,6 +74,25 @@ const current = computed(() => String(route.meta.nav || 'home'));
   .tab.on {
     color: var(--ink);
     font-weight: 600;
+  }
+
+  .tab-badge {
+    position: absolute;
+    top: 2px;
+    left: 50%;
+    margin-left: 6px;
+    min-width: 16px;
+    height: 16px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background: var(--brand);
+    color: #fff;
+    font-size: 10px;
+    font-style: normal;
+    font-weight: 700;
+    line-height: 16px;
+    text-align: center;
+    box-sizing: border-box;
   }
 
   .tab :deep(svg) {

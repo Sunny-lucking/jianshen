@@ -27,6 +27,18 @@ const router = createRouter({
       component: () => import('@/views/LeaderboardView.vue'),
       meta: { nav: 'leaderboard', auth: true },
     },
+    {
+      path: '/messages',
+      name: 'messages',
+      component: () => import('@/views/MessagesView.vue'),
+      meta: { nav: 'messages', auth: true },
+    },
+    {
+      path: '/messages/:id',
+      name: 'message-thread',
+      component: () => import('@/views/MessageThreadView.vue'),
+      meta: { nav: 'messages', auth: true },
+    },
     { path: '/me', name: 'me', component: () => import('@/views/MeView.vue'), meta: { nav: 'me', auth: true } },
     {
       path: '/terms',

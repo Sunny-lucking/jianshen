@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onBeforeUnmount, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { AppHeader, LoginSheet, type HeaderBrand } from '@peigexing/auth-kit/vue';
+import { AppHeader, LoginSheet, useAuthStore, useMessagesStore, type HeaderBrand } from '@peigexing/auth-kit/vue';
 import MobileTabBar from '@/components/MobileTabBar.vue';
 import ToastStack from '@/components/ToastStack.vue';
 
@@ -17,18 +17,39 @@ const brand: HeaderBrand = {
   ariaLabel: '培歌行首页',
   to: 'https://123.249.108.2',
 };
-const navs = [
+const auth = useAuthStore();
+const messages = useMessagesStore();
+const navs = computed(() => [
   { key: 'home', label: '今日', to: '/' },
   { key: 'calendar', label: '日历', to: '/calendar' },
   { key: 'leaderboard', label: '排行', to: '/leaderboard' },
   { key: 'stats', label: '统计', to: '/stats' },
-];
+  {
+    key: 'messages',
+    label: '消息',
+    to: '/messages',
+    badge: messages.unread > 0 ? messages.unread : undefined,
+  },
+]);
+// 未读消息轮询：登录后开始，退出清零
+watch(
+  () => auth.user?.id,
+  (id) => {
+    if (id) messages.startPolling();
+    else {
+      messages.stopPolling();
+      messages.unread = 0;
+    }
+  },
+  { immediate: true },
+);
+onBeforeUnmount(() => messages.stopPolling());
 // 统计页 route.meta.nav 是 'me'（底部 Tab 归属我的），桌面顶栏按路径单独点亮「统计」
 const current = computed(() => (route.path.startsWith('/stats') ? 'stats' : String(route.meta.nav || 'home')));
 </script>
 
 <template>
-  <AppHeader :brand="brand" :nav="navs" :current="current" />
+  <AppHeader :brand="brand" :nav="navs" :current="current" guide-key="fit" />
 
   <router-view v-slot="{ Component, route: r }">
     <transition name="page" mode="out-in">
