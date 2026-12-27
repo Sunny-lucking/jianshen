@@ -156,6 +156,37 @@ statsApi.get(
   }),
 );
 
+/**
+ * 体重记录变化后，把健身资料的「当前体重」同步为最新一条体重记录，并维护起点体重 start_weight_kg（目标体重进度条基线）
+ * - 起点只确定一次：第一次记录体重前资料里已填的体重优先（先填 79 再记录 78.5 → 起点 79，进度立刻可见）；
+ *   否则用最早一条体重记录；之后手动改「体重」不会再改起点
+ * - 体重记录全部删除后清空起点（进度条回到「记录一次体重后显示进度」），当前体重保留最后同步值
+ */
+async function syncWeightProfile(userId, opts = {}) {
+  const { isFirstRecord = false, profile = null } = opts;
+  const rows = await query(
+    'SELECT weight_kg FROM fit_body_records WHERE user_id = ? AND weight_kg IS NOT NULL ORDER BY record_date ASC, id ASC',
+    [userId],
+  );
+  if (!rows.length) {
+    await query('UPDATE fit_user_profiles SET start_weight_kg = NULL, updated_at = ? WHERE user_id = ?', [nowIso(), userId]);
+    return;
+  }
+  const latest = Number(rows[rows.length - 1].weight_kg);
+  let start = profile && profile.start_weight_kg != null ? Number(profile.start_weight_kg) : null;
+  if (start == null) {
+    const pre = profile && profile.weight_kg != null ? Number(profile.weight_kg) : null;
+    if (isFirstRecord && pre != null && Math.abs(pre - latest) >= 0.05) start = pre;
+    else start = Number(rows[0].weight_kg);
+  }
+  await query('UPDATE fit_user_profiles SET weight_kg = ?, start_weight_kg = ?, updated_at = ? WHERE user_id = ?', [
+    latest,
+    start,
+    nowIso(),
+    userId,
+  ]);
+}
+
 /** 新增 / 覆盖同日体重体脂记录（日期默认今天，不能是未来） */
 statsApi.post(
   '/body-records',
@@ -180,6 +211,13 @@ statsApi.post(
     if (weightKg != null && (weightKg < 20 || weightKg > 400)) return res.status(400).json({ error: '体重需在 20–400 kg 之间' });
     if (bodyFatPct != null && (bodyFatPct < 1 || bodyFatPct > 75)) return res.status(400).json({ error: '体脂率需在 1–75% 之间' });
 
+    // 是否「第一次记录体重」：排除同一天被覆盖的旧记录后，之前没有任何带体重的记录
+    const [prevWeight] = await query(
+      'SELECT COUNT(*) AS n FROM fit_body_records WHERE user_id = ? AND weight_kg IS NOT NULL AND record_date <> ?',
+      [req.user.id, recordDate],
+    );
+    const isFirstWeightRecord = Number(prevWeight?.n || 0) === 0;
+
     const now = nowIso();
     await query(
       `INSERT INTO fit_body_records (id, user_id, record_date, weight_kg, body_fat_pct, created_at, updated_at)
@@ -187,6 +225,8 @@ statsApi.post(
        ON DUPLICATE KEY UPDATE weight_kg = VALUES(weight_kg), body_fat_pct = VALUES(body_fat_pct), updated_at = VALUES(updated_at)`,
       [newId('fitb'), req.user.id, recordDate, weightKg, bodyFatPct, now, now],
     );
+    // 带了体重：同步健身资料里的「当前体重」与起点体重，让「我的」目标体重进度条实时变化
+    if (weightKg != null) await syncWeightProfile(req.user.id, { isFirstRecord: isFirstWeightRecord, profile });
     const rows = await query('SELECT * FROM fit_body_records WHERE user_id = ? AND record_date = ?', [req.user.id, recordDate]);
     res.status(201).json({ record: recordView(rows[0]) });
   }),
@@ -196,8 +236,14 @@ statsApi.delete(
   '/body-records/:id',
   requireLogin,
   asyncRoute(async (req, res) => {
-    const result = await query('DELETE FROM fit_body_records WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
-    if (!result.affectedRows) return res.status(404).json({ error: '记录不存在' });
+    const [row] = await query('SELECT id, weight_kg FROM fit_body_records WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+    if (!row) return res.status(404).json({ error: '记录不存在' });
+    await query('DELETE FROM fit_body_records WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+    // 删除的是体重记录：当前体重回退到剩余最新一条（全删则清空起点，进度条等待下一次记录）
+    if (row.weight_kg != null) {
+      const { profile } = await ensureUser(req.user);
+      await syncWeightProfile(req.user.id, { profile });
+    }
     res.json({ ok: true });
   }),
 );

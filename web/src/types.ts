@@ -7,6 +7,8 @@ export type TrainingType = 'strength' | 'cardio' | 'stretch' | 'other';
 export interface FitnessProfile {
   heightCm: number | null;
   weightKg: number | null;
+  /** 起点体重：目标体重进度条基线（首次记录体重前的体重或最早一条体重记录） */
+  startWeightKg?: number | null;
   targetWeightKg: number | null;
   goal: Goal;
   timezone: string;

@@ -49,6 +49,8 @@ export function normalizeProfile(row) {
   return {
     heightCm: row.height_cm != null ? Number(row.height_cm) : null,
     weightKg: row.weight_kg != null ? Number(row.weight_kg) : null,
+    // 起点体重：目标体重进度条的分母（首次记录体重前的体重 / 最早一条体重记录）
+    startWeightKg: row.start_weight_kg != null ? Number(row.start_weight_kg) : null,
     targetWeightKg: row.target_weight_kg != null ? Number(row.target_weight_kg) : null,
     goal: row.goal || 'keep_fit',
     timezone: row.timezone || DEFAULT_TZ,

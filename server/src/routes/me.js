@@ -61,11 +61,21 @@ meApi.put(
       return res.status(400).json({ error: '健身目标不合法', code: 'INVALID_PROFILE' });
     }
 
+    // 起点体重（目标体重进度条基线）：一旦确定就不再随手动改体重而变；
+    // 还没记录过体重时，手动把体重从 A 改成 B 会把 A 记为起点，这样进度条也能立即反映变化
+    let startWeight = profile.start_weight_kg != null ? Number(profile.start_weight_kg) : null;
+    const oldWeight = profile.weight_kg != null ? Number(profile.weight_kg) : null;
+    if (weight.value == null) {
+      startWeight = null;
+    } else if (startWeight == null && oldWeight != null && Math.abs(oldWeight - weight.value) >= 0.05) {
+      startWeight = oldWeight;
+    }
+
     await query(
       `UPDATE fit_user_profiles
-         SET height_cm = ?, weight_kg = ?, target_weight_kg = ?, goal = ?, updated_at = ?
+         SET height_cm = ?, weight_kg = ?, start_weight_kg = ?, target_weight_kg = ?, goal = ?, updated_at = ?
        WHERE user_id = ?`,
-      [height.value, weight.value, target.value, goal, nowIso(), req.user.id],
+      [height.value, weight.value, startWeight, target.value, goal, nowIso(), req.user.id],
     );
     const [updated] = await query('SELECT * FROM fit_user_profiles WHERE user_id = ?', [req.user.id]);
     res.json({ profile: normalizeProfile(updated) });

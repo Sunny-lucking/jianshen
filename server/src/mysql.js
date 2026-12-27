@@ -57,6 +57,7 @@ const SCHEMA = [
     user_id VARCHAR(64) NOT NULL PRIMARY KEY,
     height_cm DECIMAL(5,1) NULL,
     weight_kg DECIMAL(5,1) NULL,
+    start_weight_kg DECIMAL(5,1) NULL,
     target_weight_kg DECIMAL(5,1) NULL,
     goal VARCHAR(32) NOT NULL DEFAULT 'keep_fit',
     timezone VARCHAR(64) NOT NULL DEFAULT 'Asia/Shanghai',
@@ -197,6 +198,15 @@ export async function ensureSchema() {
   await ensureColumn('fit_checkins', 'admin_hidden', 'admin_hidden TINYINT(1) NOT NULL DEFAULT 0 AFTER is_public');
   // 「其他」训练类型的自定义名称（v3.1）：老库补列
   await ensureColumn('fit_checkins', 'type_custom', "type_custom VARCHAR(20) NOT NULL DEFAULT '' AFTER type");
+  // 目标体重进度条的「起点体重」（v4.5）：老库补列；已有体重记录的老用户回填：起点=最早一条体重记录、当前体重=最新一条体重记录
+  await ensureColumn('fit_user_profiles', 'start_weight_kg', 'start_weight_kg DECIMAL(5,1) NULL AFTER weight_kg');
+  await getPool().query(
+    `UPDATE fit_user_profiles p
+        SET p.start_weight_kg = (SELECT b.weight_kg FROM fit_body_records b WHERE b.user_id = p.user_id AND b.weight_kg IS NOT NULL ORDER BY b.record_date ASC, b.id ASC LIMIT 1),
+            p.weight_kg = (SELECT b.weight_kg FROM fit_body_records b WHERE b.user_id = p.user_id AND b.weight_kg IS NOT NULL ORDER BY b.record_date DESC, b.id DESC LIMIT 1)
+      WHERE p.start_weight_kg IS NULL
+        AND EXISTS (SELECT 1 FROM fit_body_records b WHERE b.user_id = p.user_id AND b.weight_kg IS NOT NULL)`,
+  );
   // 举报处理状态（v2.0）：pending / dismissed / hidden / restored
   await ensureColumn('fit_reports', 'status', "status VARCHAR(16) NOT NULL DEFAULT 'pending' AFTER detail");
   await ensureColumn('fit_reports', 'handled_at', 'handled_at VARCHAR(40) NULL AFTER status');

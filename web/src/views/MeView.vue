@@ -3,7 +3,7 @@ import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue';
 import { useRouter } from 'vue-router';
 import { useAuthStore } from '@peigexing/auth-kit/vue';
 import { api, ApiError } from '@/api/client';
-import type { Achievement, BodyRecord, Goal, MeResponse } from '@/types';
+import type { Achievement, Goal, MeResponse } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
 import CountUp from '@/components/CountUp.vue';
 import UserAvatar from '@/components/UserAvatar.vue';
@@ -15,8 +15,6 @@ const router = useRouter();
 
 const me = ref<MeResponse | null>(null);
 const badges = ref<Achievement[]>([]);
-// 体重记录（按日期升序）：用于计算目标体重进度条（起点 → 当前 → 目标）
-const weightRecords = ref<BodyRecord[]>([]);
 // 进度条入场动画开关：数据渲染时先以 0% 挂载，下一帧置 true 让宽度过渡到真实百分比
 const armed = ref(false);
 const loading = ref(false);
@@ -63,7 +61,12 @@ function achPct(b: Achievement): number {
   return Math.max(0, Math.min(100, Math.round((cur / target) * 100)));
 }
 
-/** 目标体重进度条：起点（最早一条体重记录）→ 当前体重（健身资料）→ 目标体重 */
+/**
+ * 目标体重进度条：起点体重（startWeightKg）→ 当前体重（weightKg）→ 目标体重（targetWeightKg）
+ * - 服务端维护：在「统计」记录体重后，当前体重自动同步为最新一条记录；第一次记录体重前的资料体重会记为起点
+ *   （先填 79 再记录 78.5 → 起点 79，进度立刻可见；后续每次记录都会推动进度条）
+ * - 手动编辑健身资料的「体重」也会参与计算（还没记录过体重时，把体重从 A 改成 B 会把 A 记为起点）
+ */
 const weightProgress = computed(() => {
   const p = me.value?.profile;
   if (!p || p.weightKg == null || p.targetWeightKg == null) return null;
@@ -77,16 +80,17 @@ const weightProgress = computed(() => {
   }
   const absDiff = Math.abs(diff).toFixed(1);
   const caption = diff > 0 ? `还差 ${absDiff} kg 减到目标` : `还差 ${absDiff} kg 增到目标`;
-  // 起点体重：最早一条体重记录（没有记录时无法计算比例，只展示当前/目标与差值）
-  const first = weightRecords.value.find((r) => r.weightKg != null);
-  const start = first ? Number(first.weightKg) : null;
+  const start = p.startWeightKg != null ? Number(p.startWeightKg) : null;
   let pct = 0;
   if (start != null && Math.abs(start - target) >= 0.05) {
     const totalSpan = Math.abs(start - target);
     const movedRightWay = (start > target && cur < start) || (start < target && cur > start);
     if (movedRightWay) pct = Math.max(0, Math.min(100, Math.round((Math.abs(start - cur) / totalSpan) * 100)));
   }
-  const note = pct > 0 ? `已完成 ${pct}%` : '在「统计」记录体重后，这里会显示进度变化';
+  let note: string;
+  if (start == null) note = '在「统计」记录一次体重后，这里会自动显示进度';
+  else if (pct <= 0) note = `起点 ${start.toFixed(1)} kg · 再记录一次体重就会开始推进`;
+  else note = `起点 ${start.toFixed(1)} kg`;
   return { pct, cur: curText, target: targetText, caption, note, reached: false };
 });
 
@@ -94,15 +98,13 @@ async function load() {
   if (!auth.user) {
     me.value = null;
     badges.value = [];
-    weightRecords.value = [];
     return;
   }
   loading.value = true;
   try {
-    const [m, b, r] = await Promise.all([api.me(), api.achievements(), api.bodyRecords().catch(() => null)]);
+    const [m, b] = await Promise.all([api.me(), api.achievements()]);
     me.value = m;
     badges.value = b.badges;
-    weightRecords.value = (r?.records || []).filter((x) => x.weightKg != null);
     armed.value = false;
     await nextTick();
     requestAnimationFrame(() => {
@@ -128,7 +130,6 @@ watch(
     else if (old) {
       me.value = null;
       badges.value = [];
-      weightRecords.value = [];
       armed.value = false;
       editOpen.value = false;
       feedbackOpen.value = false;
