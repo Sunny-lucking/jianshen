@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref } from 'vue';
+import { useChatDialogStore } from '@peigexing/auth-kit/vue';
 import type { FeedItem } from '@/types';
 import AppIcon from './AppIcon.vue';
 import PhotoGrid from './PhotoGrid.vue';
@@ -13,6 +14,8 @@ const emit = defineEmits<{
   (e: 'report', item: FeedItem): void;
   (e: 'follow', item: FeedItem): void;
 }>();
+
+const chat = useChatDialogStore();
 
 /** 快捷回应的展示文案（与后端 REACTIONS 的 code 对应） */
 const RX_EMOJI: Record<string, string> = { awesome: '👏', keep: '💪', me_too: '🙋', stretch: '🧘' };
@@ -68,8 +71,20 @@ onBeforeUnmount(() => {
 <template>
   <article class="feed-card fade-up">
     <header class="fc-head">
-      <RouterLink :to="item.isMine ? '/me' : '/leaderboard'" class="row gap-10 who">
-        <UserAvatar :name="item.user.name" :color="item.user.avatarColor" :src="item.user.avatar" :size="38" />
+      <div class="row gap-10 who">
+        <RouterLink v-if="item.isMine" to="/me" class="ava-link" title="我的主页" aria-label="我的主页">
+          <UserAvatar :name="item.user.name" :color="item.user.avatarColor" :src="item.user.avatar" :size="38" />
+        </RouterLink>
+        <button
+          v-else
+          type="button"
+          class="ava-btn"
+          title="和 TA 聊聊"
+          :aria-label="`和 ${item.user.name} 聊天`"
+          @click="chat.openChat(item.user)"
+        >
+          <UserAvatar :name="item.user.name" :color="item.user.avatarColor" :src="item.user.avatar" :size="38" />
+        </button>
         <span class="col">
           <span class="name-line">
             <b class="name">{{ item.user.name }}</b>
@@ -78,7 +93,7 @@ onBeforeUnmount(() => {
           </span>
           <span class="sub">{{ subLine }}</span>
         </span>
-      </RouterLink>
+      </div>
       <button v-if="!item.isMine" type="button" class="icon-btn" title="举报这条动态" @click="emit('report', item)">
         <AppIcon name="more" :size="18" />
       </button>
@@ -182,6 +197,30 @@ onBeforeUnmount(() => {
 .who {
   min-width: 0;
   flex: 1;
+}
+
+.ava-link,
+.ava-btn {
+  flex: none;
+  display: inline-flex;
+  line-height: 0;
+  border-radius: 50%;
+}
+
+.ava-btn {
+  padding: 0;
+  border: none;
+  background: none;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.ava-btn:hover {
+  transform: scale(1.06);
+}
+
+.ava-btn:active {
+  transform: scale(0.94);
 }
 
 .col {

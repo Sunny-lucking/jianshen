@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch } from 'vue';
 import { useRoute } from 'vue-router';
-import { AppHeader, LoginSheet, useAuthStore, useMessagesStore, type HeaderBrand } from '@peigexing/auth-kit/vue';
+import { AppHeader, LoginSheet, MessageDialog, useAuthStore, useMessagesStore, type HeaderBrand } from '@peigexing/auth-kit/vue';
 import MobileTabBar from '@/components/MobileTabBar.vue';
 import ToastStack from '@/components/ToastStack.vue';
 
@@ -70,6 +70,7 @@ const current = computed(() => (route.path.startsWith('/stats') ? 'stats' : Stri
   </footer>
 
   <LoginSheet />
+  <MessageDialog app-name="每日健身打卡" />
   <ToastStack />
 </template>
 

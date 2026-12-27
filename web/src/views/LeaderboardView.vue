@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { useAuthStore } from '@peigexing/auth-kit/vue';
+import { useAuthStore, useChatDialogStore } from '@peigexing/auth-kit/vue';
 import { api, ApiError } from '@/api/client';
 import type { BoardType, LeaderboardResponse } from '@/types';
 import AppIcon from '@/components/AppIcon.vue';
@@ -9,6 +9,7 @@ import { toast } from '@/stores/toast';
 import { formatDateCN, timeHM } from '@/lib/format';
 
 const auth = useAuthStore();
+const chat = useChatDialogStore();
 
 const BOARDS: { key: BoardType; label: string }[] = [
   { key: 'week', label: '周榜' },
@@ -235,20 +236,38 @@ watch(
               <!-- 前三名领奖台 -->
               <div v-if="podium" class="podium" aria-label="前三名领奖台">
                 <div class="podium-item p2">
-                  <span class="pod-ava s2"><UserAvatar :name="podium.second.user.name" :color="podium.second.user.avatarColor" :src="podium.second.user.avatar" :size="44" /></span>
+                  <component
+                    :is="podium.second.isMe ? 'span' : 'button'"
+                    class="pod-ava s2"
+                    :class="{ 'pod-ava-chat': !podium.second.isMe }"
+                    :title="podium.second.isMe ? undefined : `和 ${podium.second.user.name} 聊聊`"
+                    @click="podium.second.isMe ? undefined : chat.openChat(podium.second.user)"
+                  ><UserAvatar :name="podium.second.user.name" :color="podium.second.user.avatarColor" :src="podium.second.user.avatar" :size="44" /></component>
                   <b class="podium-name">{{ podium.second.user.name }}<span v-if="podium.second.isMe" class="tag tag-brand pod-me">我</span></b>
                   <span class="podium-val">{{ podium.second.value }} {{ data.unit }}<small> · {{ podium.second.secondary }} {{ data.secondaryUnit }}</small></span>
                   <span class="podium-base b2"><i>2</i></span>
                 </div>
                 <div class="podium-item p1">
                   <span class="podium-crown" aria-hidden="true" />
-                  <span class="pod-ava s1"><UserAvatar :name="podium.first.user.name" :color="podium.first.user.avatarColor" :src="podium.first.user.avatar" :size="54" /></span>
+                  <component
+                    :is="podium.first.isMe ? 'span' : 'button'"
+                    class="pod-ava s1"
+                    :class="{ 'pod-ava-chat': !podium.first.isMe }"
+                    :title="podium.first.isMe ? undefined : `和 ${podium.first.user.name} 聊聊`"
+                    @click="podium.first.isMe ? undefined : chat.openChat(podium.first.user)"
+                  ><UserAvatar :name="podium.first.user.name" :color="podium.first.user.avatarColor" :src="podium.first.user.avatar" :size="54" /></component>
                   <b class="podium-name">{{ podium.first.user.name }}<span v-if="podium.first.isMe" class="tag tag-brand pod-me">我</span></b>
                   <span class="podium-val">{{ podium.first.value }} {{ data.unit }}<small> · {{ podium.first.secondary }} {{ data.secondaryUnit }}</small></span>
                   <span class="podium-base b1"><i>1</i></span>
                 </div>
                 <div class="podium-item p3">
-                  <span class="pod-ava s3"><UserAvatar :name="podium.third.user.name" :color="podium.third.user.avatarColor" :src="podium.third.user.avatar" :size="42" /></span>
+                  <component
+                    :is="podium.third.isMe ? 'span' : 'button'"
+                    class="pod-ava s3"
+                    :class="{ 'pod-ava-chat': !podium.third.isMe }"
+                    :title="podium.third.isMe ? undefined : `和 ${podium.third.user.name} 聊聊`"
+                    @click="podium.third.isMe ? undefined : chat.openChat(podium.third.user)"
+                  ><UserAvatar :name="podium.third.user.name" :color="podium.third.user.avatarColor" :src="podium.third.user.avatar" :size="42" /></component>
                   <b class="podium-name">{{ podium.third.user.name }}<span v-if="podium.third.isMe" class="tag tag-brand pod-me">我</span></b>
                   <span class="podium-val">{{ podium.third.value }} {{ data.unit }}<small> · {{ podium.third.secondary }} {{ data.secondaryUnit }}</small></span>
                   <span class="podium-base b3"><i>3</i></span>
@@ -264,7 +283,17 @@ watch(
               <div v-if="restList.length" class="lb-list">
                 <div v-for="(e, ri) in restList" :key="e.user.id" class="lb-row" :class="{ me: e.isMe }" :style="{ '--i': ri }">
                   <span class="rk" :class="e.rank <= 3 ? `r${e.rank}` : ''">{{ e.rank }}</span>
-                  <UserAvatar :name="e.user.name" :color="e.user.avatarColor" :src="e.user.avatar" :size="34" />
+                  <button
+                    v-if="!e.isMe"
+                    type="button"
+                    class="ava-btn"
+                    title="和 TA 聊聊"
+                    :aria-label="`和 ${e.user.name} 聊天`"
+                    @click="chat.openChat(e.user)"
+                  >
+                    <UserAvatar :name="e.user.name" :color="e.user.avatarColor" :src="e.user.avatar" :size="34" />
+                  </button>
+                  <UserAvatar v-else :name="e.user.name" :color="e.user.avatarColor" :src="e.user.avatar" :size="34" />
                   <span class="who grow">
                     <b class="who-name">{{ e.user.name }}</b>
                     <span v-if="e.isMe" class="tag tag-brand">我</span>
@@ -548,6 +577,31 @@ watch(
 .pod-ava.s3 {
   border: 3px solid #e3a36d;
   box-shadow: 0 4px 10px rgba(210, 140, 80, 0.28);
+}
+
+/* 头像可点：弹出聊天对话框 */
+.pod-ava-chat {
+  cursor: pointer;
+}
+
+.ava-btn {
+  flex: none;
+  display: inline-flex;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: none;
+  line-height: 0;
+  cursor: pointer;
+  transition: transform 0.15s ease;
+}
+
+.ava-btn:hover {
+  transform: scale(1.06);
+}
+
+.ava-btn:active {
+  transform: scale(0.94);
 }
 
 /* 纯 CSS 皇冠（第 1 名头顶，金色渐变） */
