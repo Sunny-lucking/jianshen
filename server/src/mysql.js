@@ -80,6 +80,7 @@ const SCHEMA = [
     location VARCHAR(120) NOT NULL DEFAULT '',
     photos JSON NULL,
     items JSON NULL,
+    exercises JSON NULL,
     is_makeup TINYINT(1) NOT NULL DEFAULT 0,
     is_public TINYINT(1) NOT NULL DEFAULT 1,
     admin_hidden TINYINT(1) NOT NULL DEFAULT 0,
@@ -198,6 +199,8 @@ export async function ensureSchema() {
   await ensureColumn('fit_checkins', 'admin_hidden', 'admin_hidden TINYINT(1) NOT NULL DEFAULT 0 AFTER is_public');
   // 「其他」训练类型的自定义名称（v3.1）：老库补列
   await ensureColumn('fit_checkins', 'type_custom', "type_custom VARCHAR(20) NOT NULL DEFAULT '' AFTER type");
+  // 一次打卡多项运动（v5.0）：exercises JSON 数组 [{ type, typeCustom, durationMin }]；老记录为 NULL 时按单个 type/duration_min 读取
+  await ensureColumn('fit_checkins', 'exercises', 'exercises JSON NULL AFTER items');
   // 目标体重进度条的「起点体重」（v4.5）：老库补列；已有体重记录的老用户回填：起点=最早一条体重记录、当前体重=最新一条体重记录
   await ensureColumn('fit_user_profiles', 'start_weight_kg', 'start_weight_kg DECIMAL(5,1) NULL AFTER weight_kg');
   await getPool().query(

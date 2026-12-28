@@ -31,8 +31,8 @@ const feedMore = ref(false);
 const busyLike = ref<string | null>(null);
 
 const sheetOpen = ref(false);
-// 跟练同款的预填（类型 + 自定义项目名 + 时长）；普通打卡为 null
-const sheetPreset = ref<{ type: TrainingType; typeCustom?: string; durationMin: number } | null>(null);
+// 跟练同款的预填（对方的一项或多项运动）；普通打卡为 null
+const sheetPreset = ref<{ exercises: { type: TrainingType; typeCustom?: string; durationMin: number }[] } | null>(null);
 const confirmUndo = ref(false);
 const undoing = ref(false);
 const reportTarget = ref<FeedItem | null>(null);
@@ -57,8 +57,16 @@ const busyReact = ref<string | null>(null);
 
 function refreshLast() {
   const last = getLastCheckin();
-  const label = last ? (last.type === 'other' && last.typeCustom ? last.typeCustom : TYPE_LABELS[last.type] || '其他') : '';
-  lastQuick.value = last ? { typeLabel: label, durationMin: last.durationMin } : null;
+  if (!last) {
+    lastQuick.value = null;
+    return;
+  }
+  const exs = last.exercises;
+  const first = exs[0];
+  const firstLabel = first.type === 'other' && first.typeCustom ? first.typeCustom : TYPE_LABELS[first.type] || '其他';
+  // 多项运动：按钮文案用「有氧 等 2 项 · 55 分钟」摘要，避免过长
+  const label = exs.length > 1 ? `${firstLabel} 等 ${exs.length} 项` : firstLabel;
+  lastQuick.value = { typeLabel: label, durationMin: last.durationMin };
 }
 
 // 桌面右侧栏
@@ -243,16 +251,25 @@ function closeSheet() {
   sheetPreset.value = null;
 }
 
-/** 跟练同款：用动态流里对方的类型与时长预填打卡弹层，确认后即可提交 */
+/** 跟练同款：用动态流里对方的一项或多项运动预填打卡弹层，确认后即可提交 */
 function followSame(item: FeedItem) {
   if (!auth.user) {
     auth.openLogin();
     return;
   }
+  const src =
+    item.exercises && item.exercises.length
+      ? item.exercises
+      : [
+          {
+            type: item.type,
+            typeCustom: item.type === 'other' && item.typeLabel && item.typeLabel !== '其他' ? item.typeLabel : '',
+            typeLabel: item.typeLabel,
+            durationMin: item.durationMin,
+          },
+        ];
   sheetPreset.value = {
-    type: item.type,
-    typeCustom: item.type === 'other' && item.typeLabel && item.typeLabel !== '其他' ? item.typeLabel : '',
-    durationMin: item.durationMin,
+    exercises: src.slice(0, 6).map((e) => ({ type: e.type, typeCustom: e.typeCustom || '', durationMin: e.durationMin })),
   };
   sheetOpen.value = true;
 }
@@ -262,9 +279,19 @@ function onCheckinDone(result: CheckinResult) {
   sheetPreset.value = null;
   const streak = result.stats.currentStreak;
   const milestone = MILESTONES.includes(streak) ? streak : null;
-  // 记住这次正式打卡的类型 / 时长，供下次弹层预填和「快速打卡」
+  // 记住这次正式打卡的运动列表 / 合计时长，供下次弹层预填（多项运动）和「快速打卡」
   if (!result.checkin.isMakeup) {
-    saveLastCheckin({ type: result.checkin.type, durationMin: result.checkin.durationMin, typeCustom: result.checkin.typeCustom || '' });
+    const c = result.checkin;
+    const exs =
+      c.exercises && c.exercises.length
+        ? c.exercises.map((e) => ({ type: e.type, typeCustom: e.typeCustom || '', durationMin: e.durationMin }))
+        : [{ type: c.type, typeCustom: c.typeCustom || '', durationMin: c.durationMin }];
+    saveLastCheckin({
+      type: exs[0].type,
+      typeCustom: exs[0].typeCustom || '',
+      durationMin: exs.reduce((s, e) => s + e.durationMin, 0),
+      exercises: exs,
+    });
     refreshLast();
   }
   void loadHome();
@@ -293,7 +320,13 @@ async function quickCheckin() {
   if (!last) return;
   quickBusy.value = true;
   try {
+    const exs = last.exercises.map((e) => ({
+      type: e.type,
+      typeCustom: e.type === 'other' ? e.typeCustom || '' : '',
+      durationMin: e.durationMin,
+    }));
     const res = await api.createCheckin({
+      exercises: exs,
       type: last.type,
       typeCustom: last.type === 'other' ? last.typeCustom || '' : '',
       durationMin: last.durationMin,

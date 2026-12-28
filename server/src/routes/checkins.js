@@ -3,7 +3,14 @@ import { asyncRoute, HttpError } from '../lib/async-route.js';
 import { requireLogin } from '../lib/auth.js';
 import { query, transaction } from '../mysql.js';
 import { ensureUser, statsView } from '../lib/users.js';
-import { TYPES, TYPE_LABEL, estimateCalories, recomputeStats, unlockAchievements } from '../lib/calc.js';
+import { TYPES, recomputeStats, unlockAchievements } from '../lib/calc.js';
+import {
+  exerciseListFromRow,
+  summaryTypeLabel,
+  sanitizeSubmittedExercises,
+  estimateExercisesCalories,
+  sanitizeTypeCustom,
+} from '../lib/exercises.js';
 import {
   addDays,
   dateInTz,
@@ -35,33 +42,19 @@ function parseJson(value, fallback) {
   return value;
 }
 
-/** 「其他」类型的自定义名称：去控制字符、压空白、≤12 字；空串表示仍用默认「其他」 */
-function sanitizeTypeCustom(input) {
-  if (typeof input !== 'string') return '';
-  // eslint-disable-next-line no-control-regex
-  return input
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim()
-    .slice(0, 12);
-}
-
-/** 训练类型展示名：type=other 且填了自定义名称时用它，否则用内置中文名 */
-function typeLabelOf(row) {
-  if (row.type === 'other' && row.type_custom) return row.type_custom;
-  return TYPE_LABEL[row.type] || '其他';
-}
-
 export function checkinView(row, today) {
   const photos = parseJson(row.photos, []);
   const items = parseJson(row.items, []);
+  // v5.0 多项运动：exercises 为 [{ type, typeCustom, typeLabel, durationMin }]；老记录自动回退为单个项目
+  const exercises = exerciseListFromRow(row);
   return {
     id: row.id,
     planId: row.plan_id || null,
     checkinDate: String(row.checkin_date),
     type: row.type,
     typeCustom: row.type === 'other' ? row.type_custom || '' : '',
-    typeLabel: typeLabelOf(row),
+    typeLabel: summaryTypeLabel(exercises),
+    exercises,
     durationMin: Number(row.duration_min),
     calories: row.calories != null ? Number(row.calories) : null,
     note: row.note || '',
@@ -201,14 +194,27 @@ checkinsApi.post(
     const body = req.body || {};
     const useMakeup = Boolean(body.useMakeup);
 
-    const type = String(body.type || '');
-    if (!TYPES.includes(type)) return res.status(400).json({ error: '请选择训练类型（力量 / 有氧 / 拉伸 / 其他）' });
-    // 选择「其他」时可选填具体项目（如 游泳 / 瑜伽 / 爬山），≤12 字；其它类型忽略该字段
-    const typeCustom = type === 'other' ? sanitizeTypeCustom(body.typeCustom) : '';
-    const durationMin = Math.round(Number(body.durationMin));
-    if (!Number.isFinite(durationMin) || durationMin < 1 || durationMin > 600) {
-      return res.status(400).json({ error: '训练时长需为 1–600 分钟' });
+    // v5.0 多项运动：优先读 exercises（1–6 项，每项类型 + 可选自定义名 + 时长，合计 1–600 分钟）；
+    // 未传 exercises 时兼容旧客户端按单项目 type/typeCustom/durationMin 处理
+    let exercises;
+    if (Array.isArray(body.exercises)) {
+      const parsed = sanitizeSubmittedExercises(body.exercises);
+      if (!parsed.ok) return res.status(400).json({ error: parsed.error });
+      exercises = parsed.list;
+    } else {
+      const t = String(body.type || '');
+      if (!TYPES.includes(t)) return res.status(400).json({ error: '请选择训练类型（力量 / 有氧 / 拉伸 / 其他）' });
+      const tc = t === 'other' ? sanitizeTypeCustom(body.typeCustom) : '';
+      const dm = Math.round(Number(body.durationMin));
+      if (!Number.isFinite(dm) || dm < 1 || dm > 600) {
+        return res.status(400).json({ error: '训练时长需为 1–600 分钟' });
+      }
+      exercises = [{ type: t, typeCustom: tc, durationMin: dm }];
     }
+    // 兼容旧字段：type/type_custom 取第一项，duration_min 为所有项目的合计时长（排行榜、时长统计、徽章时长都按合计）
+    const type = exercises[0].type;
+    const typeCustom = exercises[0].typeCustom;
+    const durationMin = exercises.reduce((s, e) => s + e.durationMin, 0);
     const note = String(body.note ?? '').trim().slice(0, 500);
     // 定位（选填）：客户端提交的是 /geo/reverse 返回的地点名称文本，只保留文本、限长 120
     const location = sanitizeLocation(body.location);
@@ -233,12 +239,13 @@ checkinsApi.post(
     // 照片：只接受本站 /uploads 返回的地址，最多 3 张；补卡可带照片但永不公开
     const photos = sanitizePhotos(body.photos);
     if (isPublic) {
-      // 定位、自定义训练类型都可手动填写，公开前与备注一起做敏感词校验
-      const hit = findSensitive(note) || findSensitive(location) || findSensitive(typeCustom);
+      // 定位、各项运动的自定义名称都可手动填写，公开前与备注一起做敏感词校验
+      const customHit = exercises.map((e) => findSensitive(e.typeCustom)).find(Boolean) || '';
+      const hit = findSensitive(note) || findSensitive(location) || customHit;
       if (hit) {
         return res
           .status(400)
-          .json({ error: `备注或定位包含敏感词「${hit}」，无法公开到首页；请修改内容或关闭「公开到首页」`, code: 'SENSITIVE' });
+          .json({ error: `备注、定位或运动名称包含敏感词「${hit}」，无法公开到首页；请修改内容或关闭「公开到首页」`, code: 'SENSITIVE' });
       }
     }
 
@@ -248,9 +255,10 @@ checkinsApi.post(
     // 计划功能已下线：不再从计划生成动作快照，仅保留旧接口传入 items 的兼容（新前端不再传）
     const snapshot = sanitizeItems(body.items) || [];
 
+    // 未手填消耗：按「每项时长 × 该类型强度系数」求和估算
     const calories =
       body.calories === null || body.calories === undefined || body.calories === ''
-        ? estimateCalories(type, durationMin)
+        ? estimateExercisesCalories(exercises)
         : Math.max(0, Math.min(5000, Math.round(Number(body.calories) || 0)));
 
     const id = newId('fitc');
@@ -258,9 +266,27 @@ checkinsApi.post(
     const result = await transaction(async (conn) => {
       await conn.query(
         `INSERT INTO fit_checkins
-           (id, user_id, plan_id, checkin_date, type, type_custom, duration_min, calories, note, location, photos, items, is_makeup, is_public, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [id, req.user.id, null, checkinDate, type, typeCustom, durationMin, calories, note, location, JSON.stringify(photos), JSON.stringify(snapshot), useMakeup ? 1 : 0, isPublic, now, now],
+           (id, user_id, plan_id, checkin_date, type, type_custom, duration_min, calories, note, location, photos, items, exercises, is_makeup, is_public, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          id,
+          req.user.id,
+          null,
+          checkinDate,
+          type,
+          typeCustom,
+          durationMin,
+          calories,
+          note,
+          location,
+          JSON.stringify(photos),
+          JSON.stringify(snapshot),
+          JSON.stringify(exercises),
+          useMakeup ? 1 : 0,
+          isPublic,
+          now,
+          now,
+        ],
       );
       if (useMakeup) {
         await conn.query('UPDATE fit_user_settings SET makeup_cards = makeup_cards - 1, updated_at = ? WHERE user_id = ?', [now, req.user.id]);
@@ -299,17 +325,21 @@ checkinsApi.get(
       month,
       today,
       makeupCards: Number(settings.makeup_cards || 0),
-      days: rows.map((r) => ({
-        id: r.id,
-        date: String(r.checkin_date),
-        type: r.type,
-        typeLabel: typeLabelOf(r),
-        durationMin: Number(r.duration_min),
-        calories: r.calories != null ? Number(r.calories) : null,
-        isMakeup: Number(r.is_makeup) === 1,
-        isPublic: Number(r.is_public) === 1,
-        hasNote: Boolean(r.note),
-      })),
+      days: rows.map((r) => {
+        const exercises = exerciseListFromRow(r);
+        return {
+          id: r.id,
+          date: String(r.checkin_date),
+          type: r.type,
+          typeLabel: summaryTypeLabel(exercises),
+          exercises,
+          durationMin: Number(r.duration_min),
+          calories: r.calories != null ? Number(r.calories) : null,
+          isMakeup: Number(r.is_makeup) === 1,
+          isPublic: Number(r.is_public) === 1,
+          hasNote: Boolean(r.note),
+        };
+      }),
     });
   }),
 );

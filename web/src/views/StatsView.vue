@@ -527,7 +527,7 @@ function saveReportImage() {
             <section class="card type-card">
               <div class="row between">
                 <span class="card-title">训练类型分布</span>
-                <span class="tiny muted">{{ kpiRangeLabel }} · 按次数的时长汇总</span>
+                <span class="tiny muted">{{ kpiRangeLabel }} · 按各项运动时长汇总</span>
               </div>
               <div class="hbars">
                 <div v-for="t in trend?.typeDist || []" :key="t.type" class="hbar">

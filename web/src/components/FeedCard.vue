@@ -21,6 +21,22 @@ const chat = useChatDialogStore();
 const RX_EMOJI: Record<string, string> = { awesome: '👏', keep: '💪', me_too: '🙋', stretch: '🧘' };
 const RX_LABEL: Record<string, string> = { awesome: '太棒了', keep: '继续保持', me_too: '今天我也练了', stretch: '记得拉伸' };
 
+// v5.0 多项运动：优先用 exercises（至少 1 项）；老接口/旧数据回退为单个项目
+const itemExercises = computed(() => {
+  const ex = props.item.exercises;
+  if (ex && ex.length) return ex;
+  return [
+    {
+      type: props.item.type,
+      typeCustom: props.item.type === 'other' ? props.item.typeLabel : '',
+      typeLabel: props.item.typeLabel,
+      durationMin: props.item.durationMin,
+    },
+  ];
+});
+const exTags = computed(() => Array.from(new Set(itemExercises.value.map((e) => e.typeLabel))));
+const exBreakdown = computed(() => itemExercises.value.map((e) => `${e.typeLabel} ${e.durationMin}′`).join(' + '));
+
 const shownItems = computed(() => props.item.items.slice(0, 4));
 const restCount = computed(() => Math.max(0, props.item.items.length - shownItems.value.length));
 const subLine = computed(() => {
@@ -100,9 +116,13 @@ onBeforeUnmount(() => {
     </header>
 
     <div class="meta-line">
-      <span class="tag tag-brand">{{ item.typeLabel }}</span>
+      <span class="ex-tags">
+        <span v-for="t in exTags" :key="t" class="tag tag-brand">{{ t }}</span>
+      </span>
       <span class="meta-text">
-        {{ item.durationMin }} 分钟<template v-if="item.calories != null"> · 约 {{ item.calories }} 千卡（估算）</template>
+        <template v-if="itemExercises.length > 1">{{ exBreakdown }} · 共 {{ item.durationMin }} 分钟</template>
+        <template v-else>{{ item.durationMin }} 分钟</template>
+        <template v-if="item.calories != null"> · 约 {{ item.calories }} 千卡（估算）</template>
       </span>
     </div>
 
@@ -265,6 +285,13 @@ onBeforeUnmount(() => {
 .meta-text {
   font-size: 12.5px;
   color: var(--ink-2);
+}
+
+.ex-tags {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
 }
 
 .note {

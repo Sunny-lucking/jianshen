@@ -27,6 +27,14 @@ const loading = ref(false);
 const selectedDate = ref('');
 const detail = ref<Checkin | null>(null);
 const detailLoading = ref(false);
+// 运动项目（v5.0 多项运动）：如「有氧 25 分钟 + 力量 30 分钟」；老数据回退为单项
+const detailExercisesText = computed(() => {
+  const d = detail.value;
+  if (!d) return '';
+  const list = d.exercises && d.exercises.length ? d.exercises : null;
+  if (!list) return d.typeLabel;
+  return list.map((e) => `${e.typeLabel} ${e.durationMin} 分钟`).join(' + ');
+});
 const detailError = ref('');
 
 const sheetOpen = ref(false);
@@ -282,7 +290,7 @@ const detailDateLabel = computed(() => `${formatDateCN(selectedDate.value)} · $
             <div v-if="detailLoading" class="skeleton" style="height: 120px; margin-top: 10px" />
             <template v-else-if="detail">
               <div class="detail-grid">
-                <div class="dg-item"><span>类型</span><b>{{ detail.typeLabel }}</b></div>
+                <div class="dg-item"><span>{{ detail.exercises && detail.exercises.length > 1 ? '项目' : '类型' }}</span><b>{{ detailExercisesText }}</b></div>
                 <div class="dg-item"><span>时长</span><b>{{ detail.durationMin }} 分钟</b></div>
                 <div class="dg-item"><span>消耗</span><b>{{ detail.calories != null ? `约 ${detail.calories} 千卡（估算）` : '—' }}</b></div>
                 <div class="dg-item"><span>来源</span><b>{{ detail.isMakeup ? '补卡' : '正式打卡' }}</b></div>

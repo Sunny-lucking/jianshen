@@ -4,6 +4,7 @@ import { requireLogin } from '../lib/auth.js';
 import { query } from '../mysql.js';
 import { ensureUser, statsView } from '../lib/users.js';
 import { TYPE_LABEL, TYPES } from '../lib/calc.js';
+import { exerciseListFromRow } from '../lib/exercises.js';
 import { addDays, dateInTz, isValidDate, monthOf, monthRange, nowIso, weekRange } from '../lib/date.js';
 import { newId } from '../lib/ids.js';
 
@@ -89,7 +90,7 @@ statsApi.get(
     }
 
     const rows = await query(
-      `SELECT checkin_date, type, duration_min
+      `SELECT checkin_date, type, type_custom, duration_min, exercises
          FROM fit_checkins
         WHERE user_id = ? AND is_makeup = 0 AND checkin_date BETWEEN ? AND ?`,
       [req.user.id, start, end],
@@ -106,10 +107,13 @@ statsApi.get(
       d.count += 1;
       d.minutes += minutes;
       byDate.set(date, d);
-      const t = byType.get(r.type) || { type: r.type, count: 0, minutes: 0 };
-      t.count += 1;
-      t.minutes += minutes;
-      byType.set(r.type, t);
+      // 多项运动（v5.0）：按每项运动的时长分别计入对应训练类型；老记录回退为单个项目
+      for (const ex of exerciseListFromRow(r)) {
+        const cur = byType.get(ex.type) || { type: ex.type, count: 0, minutes: 0 };
+        cur.count += 1;
+        cur.minutes += ex.durationMin;
+        byType.set(ex.type, cur);
+      }
     }
 
     const series = [];
@@ -118,6 +122,9 @@ statsApi.get(
       series.push({ date: d, count: v?.count || 0, minutes: v?.minutes || 0 });
     }
 
+    let typeMinutesTotal = 0;
+    for (const v of byType.values()) typeMinutesTotal += v.minutes;
+
     const typeDist = TYPES.map((t) => {
       const v = byType.get(t) || { count: 0, minutes: 0 };
       return {
@@ -125,7 +132,7 @@ statsApi.get(
         label: TYPE_LABEL[t] || t,
         count: v.count,
         minutes: v.minutes,
-        pct: totalMinutes > 0 ? Math.round((v.minutes / totalMinutes) * 100) : 0,
+        pct: typeMinutesTotal > 0 ? Math.round((v.minutes / typeMinutesTotal) * 100) : 0,
       };
     });
 

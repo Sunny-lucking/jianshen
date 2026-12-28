@@ -62,14 +62,27 @@ export interface PlaceItem {
   distance: number | null;
 }
 
+/** 一次打卡里的一项运动（v5.0 多项运动）：如 有氧 25 分钟 + 力量 30 分钟 */
+export interface CheckinExercise {
+  type: TrainingType;
+  /** type=other 时的自定义项目名称（如 爬山 / 瑜伽），其它类型为空串 */
+  typeCustom?: string;
+  /** 展示名：有氧 / 力量 / 拉伸 / 其他，或「其他」时填写的自定义名称 */
+  typeLabel: string;
+  durationMin: number;
+}
+
 export interface Checkin {
   id: string;
   planId?: string | null;
   checkinDate: string;
   type: TrainingType;
-  /** type=other 时的自定义项目名称（如 游泳 / 瑜伽），其它类型为空串 */
+  /** type=other 时的自定义项目名称（如 游泳 / 瑜伽），其它类型为空串（多项运动时为第一项） */
   typeCustom?: string;
   typeLabel: string;
+  /** 运动项目列表（至少 1 项）；老数据由服务端回退为单个项目 */
+  exercises?: CheckinExercise[];
+  /** 所有运动合计时长（分钟） */
   durationMin: number;
   calories: number | null;
   note: string;
@@ -105,6 +118,7 @@ export interface MonthDay {
   date: string;
   type: TrainingType;
   typeLabel: string;
+  exercises?: CheckinExercise[];
   durationMin: number;
   calories: number | null;
   isMakeup: boolean;
@@ -133,6 +147,8 @@ export interface FeedItem {
   checkinDate: string;
   type: TrainingType;
   typeLabel: string;
+  /** 运动项目列表（至少 1 项） */
+  exercises?: CheckinExercise[];
   durationMin: number;
   calories: number | null;
   note: string;

@@ -275,17 +275,43 @@ export async function computeBadgeValues(conn, userId, stats, today) {
        COALESCE(SUM(CASE WHEN SUBSTRING(created_at, 12, 2) IN ('16','17','18','19','20','21','22') THEN 1 ELSE 0 END), 0) AS early_cnt,
        COALESCE(SUM(CASE WHEN DAYOFWEEK(checkin_date) IN (1, 7) THEN 1 ELSE 0 END), 0) AS weekend_cnt,
        COALESCE(SUM(duration_min), 0) AS minutes_cnt,
-       COALESCE(SUM(CASE WHEN note <> '' THEN 1 ELSE 0 END), 0) AS notes_cnt,
-       COALESCE(SUM(CASE WHEN type = 'strength' THEN 1 ELSE 0 END), 0) AS strength_cnt,
-       COALESCE(SUM(CASE WHEN type = 'cardio' THEN 1 ELSE 0 END), 0) AS cardio_cnt,
-       COALESCE(SUM(CASE WHEN type = 'stretch' THEN 1 ELSE 0 END), 0) AS stretch_cnt,
-       COALESCE(SUM(CASE WHEN type = 'other' THEN 1 ELSE 0 END), 0) AS other_cnt,
-       COUNT(DISTINCT type) AS variety_cnt
+       COALESCE(SUM(CASE WHEN note <> '' THEN 1 ELSE 0 END), 0) AS notes_cnt
      FROM fit_checkins
     WHERE user_id = ? AND is_makeup = 0`,
     [week.start, week.end, month.start, month.end, userId],
   );
   const e = rows[0] || {};
+
+  // 训练类型次数 & 多面手（v5.0 多项运动：一次打卡里的每项运动都计入对应类型；老记录按单个 type 计）
+  const [typeRows] = await conn.query(
+    'SELECT type, exercises FROM fit_checkins WHERE user_id = ? AND is_makeup = 0',
+    [userId],
+  );
+  const typeCounts = { strength: 0, cardio: 0, stretch: 0, other: 0 };
+  const typeSet = new Set();
+  for (const r of typeRows) {
+    let list = null;
+    if (r.exercises) {
+      try {
+        const parsed = typeof r.exercises === 'string' ? JSON.parse(r.exercises) : r.exercises;
+        if (Array.isArray(parsed) && parsed.length) list = parsed;
+      } catch {
+        list = null;
+      }
+    }
+    if (list) {
+      for (const ex of list) {
+        const t = ['strength', 'cardio', 'stretch', 'other'].includes(ex?.type) ? ex.type : 'other';
+        typeCounts[t] += 1;
+        typeSet.add(t);
+      }
+    } else {
+      const t = ['strength', 'cardio', 'stretch', 'other'].includes(r.type) ? r.type : 'other';
+      typeCounts[t] += 1;
+      typeSet.add(t);
+    }
+  }
+
   return {
     streak: computeValidStreak(stats, today),
     total: Number(stats.total_days ?? stats.totalDays) || 0,
@@ -297,11 +323,11 @@ export async function computeBadgeValues(conn, userId, stats, today) {
     weekend: Number(e.weekend_cnt) || 0,
     minutes: Number(e.minutes_cnt) || 0,
     notes: Number(e.notes_cnt) || 0,
-    strength: Number(e.strength_cnt) || 0,
-    cardio: Number(e.cardio_cnt) || 0,
-    stretch: Number(e.stretch_cnt) || 0,
-    other: Number(e.other_cnt) || 0,
-    variety: Number(e.variety_cnt) || 0,
+    strength: typeCounts.strength,
+    cardio: typeCounts.cardio,
+    stretch: typeCounts.stretch,
+    other: typeCounts.other,
+    variety: typeSet.size,
   };
 }
 

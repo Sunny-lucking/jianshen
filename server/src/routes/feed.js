@@ -3,7 +3,8 @@ import { asyncRoute } from '../lib/async-route.js';
 import { requireLogin } from '../lib/auth.js';
 import { query } from '../mysql.js';
 import { BEIJING, dateInTz, nowIso } from '../lib/date.js';
-import { computeValidStreak, TYPE_LABEL } from '../lib/calc.js';
+import { computeValidStreak } from '../lib/calc.js';
+import { exerciseListFromRow, summaryTypeLabel } from '../lib/exercises.js';
 import { newId } from '../lib/ids.js';
 
 export const feedApi = Router();
@@ -74,7 +75,7 @@ feedApi.get(
 
     const params = [viewer];
     let sql = `
-      SELECT c.id, c.user_id, c.checkin_date, c.type, c.type_custom, c.duration_min, c.calories, c.note, c.location, c.items, c.photos, c.created_at,
+      SELECT c.id, c.user_id, c.checkin_date, c.type, c.type_custom, c.duration_min, c.calories, c.note, c.location, c.items, c.exercises, c.photos, c.created_at,
              u.name, u.avatar, u.avatar_color,
              s.current_streak, s.last_checkin_date,
              (SELECT COUNT(*) FROM fit_checkin_likes l WHERE l.checkin_id = c.id) AS like_count,
@@ -98,6 +99,8 @@ feedApi.get(
     const items = rows.map((r) => {
       const itemsSnap = Array.isArray(r.items) ? r.items : parseJson(r.items, []);
       const photos = Array.isArray(r.photos) ? r.photos : parseJson(r.photos, []);
+      // v5.0 多项运动：exercises = [{ type, typeCustom, typeLabel, durationMin }]（老记录回退为单个项目）
+      const exercises = exerciseListFromRow(r);
       return {
         id: r.id,
         user: { id: r.user_id, name: r.name || '健身用户', avatar: r.avatar || null, avatarColor: r.avatar_color || '#ff2b4e' },
@@ -105,7 +108,8 @@ feedApi.get(
         checkinDate: String(r.checkin_date),
         type: r.type,
         typeCustom: r.type === 'other' ? r.type_custom || '' : '',
-        typeLabel: r.type === 'other' && r.type_custom ? r.type_custom : TYPE_LABEL[r.type] || '其他',
+        typeLabel: summaryTypeLabel(exercises),
+        exercises,
         durationMin: Number(r.duration_min),
         calories: r.calories != null ? Number(r.calories) : null,
         note: r.note || '',

@@ -15,10 +15,20 @@ const props = defineProps<{
   date?: string;
   today?: TodayResponse | null;
   makeupCards?: number;
-  /** 预填（「跟练同款」）：打开弹层时用对方的类型与时长预填，用户可再修改 */
-  preset?: { type?: TrainingType; typeCustom?: string; durationMin?: number } | null;
+  /** 预填（「跟练同款」）：打开弹层时用对方的运动列表预填（单项或多项），用户可再修改 */
+  preset?: { exercises?: { type: TrainingType; typeCustom?: string; durationMin?: number }[] } | null;
 }>();
 const emit = defineEmits<{ (e: 'close'): void; (e: 'done', result: CheckinResult): void }>();
+
+/** 一次打卡中的一项运动草稿 */
+interface ExDraft {
+  key: number;
+  type: TrainingType;
+  typeCustom: string;
+  durationMin: number;
+}
+
+const MAX_EXERCISES = 6;
 
 const TYPES: { code: TrainingType; label: string; factor: number }[] = [
   { code: 'strength', label: '力量', factor: 6 },
@@ -27,7 +37,7 @@ const TYPES: { code: TrainingType; label: string; factor: number }[] = [
   { code: 'other', label: '其他', factor: 5 },
 ];
 
-// 常用运动快捷标签：点一下同时填好类型（含「其他」的自定义项目名）与建议时长，可继续手动微调
+// 常用运动快捷标签：点一下添加（或替换首项）一项对应类型（含「其他」自定义名）与建议时长的运动
 const QUICK_SPORTS: { label: string; type: TrainingType; typeCustom?: string; durationMin: number }[] = [
   { label: '跑步', type: 'cardio', durationMin: 30 },
   { label: '快走', type: 'cardio', durationMin: 30 },
@@ -51,10 +61,21 @@ const CAL_REF: { label: string; rate: string }[] = [
   { label: '瑜伽', rate: '约 3 千卡/分钟' },
 ];
 
-const type = ref<TrainingType>('cardio');
-// 选择「其他」时可选填的具体项目名（如 游泳 / 瑜伽 / 爬山），≤12 字
-const typeCustom = ref('');
-const duration = ref(15);
+let exKey = 0;
+function makeEx(type: TrainingType = 'cardio', typeCustom = '', durationMin = 15): ExDraft {
+  exKey += 1;
+  return {
+    key: exKey,
+    type,
+    typeCustom: type === 'other' ? String(typeCustom || '').replace(/\s+/g, ' ').trim().slice(0, 12) : '',
+    durationMin: Math.max(1, Math.min(600, Math.round(Number(durationMin) || 15))),
+  };
+}
+
+// v5.0 多项运动：一次健身可添加 1–6 项运动（如 有氧 25 分钟 + 力量 30 分钟），每项各自选类型/自定义名/时长
+const exercises = ref<ExDraft[]>([makeEx('cardio', '', 15)]);
+// pristine：刚打开弹层、还没动过运动列表 —— 此时点「常用运动」直接替换首项，否则追加为新的一项
+const pristine = ref(true);
 const calRefOpen = ref(false);
 const note = ref('');
 const caloriesInput = ref('');
@@ -84,23 +105,88 @@ let kwTimer: ReturnType<typeof setTimeout> | null = null;
 let pickerSeq = 0;
 
 const isMakeup = computed(() => props.mode === 'makeup');
-const factor = computed(() => TYPES.find((t) => t.code === type.value)?.factor || 5);
-const activeTypeLabel = computed(() => {
-  if (type.value !== 'other') return TYPES.find((t) => t.code === type.value)?.label || '其他';
-  return typeCustom.value.trim() || '其他';
+const factorOf = (t: TrainingType) => TYPES.find((x) => x.code === t)?.factor || 5;
+/** 所有运动合计时长（分钟） */
+const totalDuration = computed(() => exercises.value.reduce((s, e) => s + (Math.round(Number(e.durationMin)) || 0), 0));
+/** 未手填消耗：按每项「时长 × 该项类型强度系数」求和估算 */
+const estCalories = computed(() =>
+  Math.round(exercises.value.reduce((s, e) => s + Math.max(0, Number(e.durationMin) || 0) * factorOf(e.type), 0)),
+);
+/** 消耗提示中的系数说明：如「有氧 8、力量 6 千卡/分钟」（按当前出现的类型去重） */
+const factorHint = computed(() => {
+  const seen: TrainingType[] = [];
+  for (const e of exercises.value) if (!seen.includes(e.type)) seen.push(e.type);
+  if (!seen.length) return '有氧 8 千卡/分钟';
+  return `${seen.map((t) => `${TYPES.find((x) => x.code === t)?.label || '其他'} ${factorOf(t)}`).join('、')} 千卡/分钟`;
 });
-const estCalories = computed(() => Math.round(Math.max(1, Number(duration.value) || 0) * factor.value));
 
-function applySport(s: (typeof QUICK_SPORTS)[number]) {
-  type.value = s.type;
-  typeCustom.value = s.type === 'other' ? s.typeCustom || '' : '';
-  duration.value = s.durationMin;
+function touch() {
+  pristine.value = false;
 }
 
+function setRowType(i: number, code: TrainingType) {
+  const row = exercises.value[i];
+  if (!row) return;
+  row.type = code;
+  if (code !== 'other') row.typeCustom = '';
+  touch();
+}
+function onCustomInput(i: number, e: Event) {
+  const row = exercises.value[i];
+  if (!row) return;
+  row.typeCustom = (e.target as HTMLInputElement).value.replace(/\s+/g, ' ').slice(0, 12);
+  touch();
+}
+function onDurInput(i: number, e: Event) {
+  const row = exercises.value[i];
+  if (!row) return;
+  const raw = (e.target as HTMLInputElement).value;
+  row.durationMin = raw === '' ? 0 : Math.max(0, Math.min(999, Math.round(Number(raw) || 0)));
+  touch();
+}
+function clampRowDuration(i: number) {
+  const row = exercises.value[i];
+  if (!row) return;
+  row.durationMin = Math.max(1, Math.min(600, Math.round(Number(row.durationMin) || 1)));
+}
+function stepRowDuration(i: number, delta: number) {
+  const row = exercises.value[i];
+  if (!row) return;
+  row.durationMin = Math.max(1, Math.min(600, Math.round(Number(row.durationMin) || 0) + delta));
+  touch();
+}
+/** 添加一项运动：带 s 时用常用运动预填（列表还没动过则替换首项，否则追加）；不带 s 时追加一项默认「有氧 15 分钟」 */
+function addExercise(s?: (typeof QUICK_SPORTS)[number]) {
+  if (s) {
+    const fresh = makeEx(s.type, s.typeCustom || '', s.durationMin);
+    if (pristine.value && exercises.value.length === 1) {
+      exercises.value = [fresh];
+    } else {
+      if (exercises.value.length >= MAX_EXERCISES) {
+        toast(`一次打卡最多添加 ${MAX_EXERCISES} 项运动`, 'error');
+        return;
+      }
+      exercises.value.push(fresh);
+    }
+    pristine.value = false;
+    return;
+  }
+  if (exercises.value.length >= MAX_EXERCISES) {
+    toast(`一次打卡最多添加 ${MAX_EXERCISES} 项运动`, 'error');
+    return;
+  }
+  exercises.value.push(makeEx('cardio', '', 15));
+  touch();
+}
+function removeExercise(i: number) {
+  if (exercises.value.length <= 1) return;
+  exercises.value.splice(i, 1);
+  touch();
+}
 function isSportActive(s: (typeof QUICK_SPORTS)[number]) {
-  if (type.value !== s.type) return false;
-  if (s.type === 'other') return typeCustom.value.trim() === (s.typeCustom || '');
-  return duration.value === s.durationMin;
+  return exercises.value.some(
+    (e) => e.type === s.type && (s.type === 'other' ? e.typeCustom.trim() === (s.typeCustom || '') : true) && e.durationMin === s.durationMin,
+  );
 }
 const title = computed(() => (isMakeup.value ? '补卡' : '今日打卡'));
 const dateLabel = computed(() => {
@@ -113,18 +199,22 @@ const subTitle = computed(() => {
 });
 
 function reset() {
-  // 预填（跟练同款）优先；否则默认沿用上次打卡的类型与时长
+  // 预填（跟练同款）优先；其次沿用上次打卡的运动列表（支持多项）；补卡默认单项有氧 15 分钟
   const preset = !isMakeup.value ? props.preset : null;
-  if (preset) {
-    type.value = preset.type || 'cardio';
-    typeCustom.value = type.value === 'other' ? (preset.typeCustom || '').slice(0, 12) : '';
-    duration.value = Math.max(1, Math.min(600, Math.round(preset.durationMin || 15)));
-  } else {
+  if (preset && Array.isArray(preset.exercises) && preset.exercises.length) {
+    exercises.value = preset.exercises
+      .slice(0, MAX_EXERCISES)
+      .map((e) => makeEx(e.type || 'cardio', e.typeCustom || '', e.durationMin || 15));
+  } else if (!isMakeup.value) {
     const last = getLastCheckin();
-    type.value = !isMakeup.value && last ? last.type : 'cardio';
-    typeCustom.value = !isMakeup.value && last && last.type === 'other' ? last.typeCustom || '' : '';
-    duration.value = isMakeup.value ? 15 : Math.max(1, Math.round(last?.durationMin || 15));
+    exercises.value =
+      last && last.exercises.length
+        ? last.exercises.slice(0, MAX_EXERCISES).map((e) => makeEx(e.type, e.typeCustom || '', e.durationMin))
+        : [makeEx('cardio', '', 15)];
+  } else {
+    exercises.value = [makeEx('cardio', '', 15)];
   }
+  pristine.value = true;
   calRefOpen.value = false;
   note.value = '';
   caloriesInput.value = '';
@@ -156,16 +246,6 @@ watch(
     if (open) reset();
   },
 );
-
-function stepDuration(delta: number) {
-  const n = Math.round(Number(duration.value) || 0) + delta;
-  duration.value = Math.max(1, Math.min(600, n));
-}
-
-function clampDuration() {
-  const n = Math.round(Number(duration.value) || 0);
-  duration.value = Math.max(1, Math.min(600, n || 1));
-}
 
 function triggerPick() {
   if (uploading.value) return;
@@ -370,9 +450,26 @@ async function submit() {
     if (kw && !location.value) location.value = kw;
     pickerOpen.value = false;
   }
-  const dur = Math.round(Number(duration.value) || 0);
-  if (!Number.isFinite(dur) || dur < 1 || dur > 600) {
-    error.value = '训练时长需为 1–600 分钟';
+  // 校验每项运动：至少 1 项、每项 1–600 分钟、合计 1–600 分钟
+  if (!exercises.value.length) {
+    error.value = '请至少添加一项运动';
+    return;
+  }
+  for (const e of exercises.value) {
+    const d = Math.round(Number(e.durationMin) || 0);
+    if (!Number.isFinite(d) || d < 1 || d > 600) {
+      error.value = '每项运动时长需为 1–600 分钟';
+      return;
+    }
+  }
+  const list = exercises.value.map((e) => ({
+    type: e.type,
+    typeCustom: e.type === 'other' ? e.typeCustom.replace(/\s+/g, ' ').trim().slice(0, 12) : '',
+    durationMin: Math.round(Number(e.durationMin)),
+  }));
+  const dur = list.reduce((s, e) => s + e.durationMin, 0);
+  if (dur < 1 || dur > 600) {
+    error.value = '多项运动合计时长需为 1–600 分钟';
     return;
   }
   const cal = caloriesInput.value === '' ? null : Number(caloriesInput.value);
@@ -383,8 +480,10 @@ async function submit() {
   submitting.value = true;
   try {
     const payload: Record<string, unknown> = {
-      type: type.value,
-      typeCustom: type.value === 'other' ? typeCustom.value.replace(/\s+/g, ' ').trim().slice(0, 12) : '',
+      exercises: list,
+      // 兼容旧字段：type/typeCustom 取第一项，durationMin 为合计时长
+      type: list[0].type,
+      typeCustom: list[0].typeCustom,
       durationMin: dur,
       note: note.value,
       location: location.value,
@@ -433,31 +532,77 @@ onBeforeUnmount(() => {
           </div>
 
           <div ref="scrollRef" class="sheet-scroll">
+          <!-- v5.0 多项运动：一次健身可以添加多项运动，每项各自选类型 / 自定义名 / 时长 -->
           <div class="block">
-            <span class="block-label">训练类型</span>
-            <div class="row gap-8 wrap">
-              <button
-                v-for="t in TYPES"
-                :key="t.code"
-                type="button"
-                class="chip chip-brand"
-                :class="{ active: type === t.code }"
-                @click="type = t.code"
-              >
-                {{ t.label }}
-              </button>
+            <div class="row between">
+              <span class="block-label" style="margin: 0">运动项目</span>
+              <span class="tiny muted">可添加多项 · 合计 <b class="ex-total">{{ totalDuration }}</b> 分钟</span>
             </div>
-            <div v-if="type === 'other'" class="type-custom-row">
-              <input
-                v-model="typeCustom"
-                class="field type-custom-input"
-                type="text"
-                maxlength="12"
-                placeholder="具体项目（选填）：如 游泳 / 瑜伽 / 爬山"
-                aria-label="其他训练项目名称"
-              />
-              <span class="tiny muted">{{ typeCustom.length }} / 12</span>
+            <div class="ex-list">
+              <div v-for="(ex, i) in exercises" :key="ex.key" class="ex-row">
+                <div class="ex-row-head">
+                  <span class="ex-idx" aria-hidden="true">{{ i + 1 }}</span>
+                  <div class="row gap-6 wrap ex-types">
+                    <button
+                      v-for="t in TYPES"
+                      :key="t.code"
+                      type="button"
+                      class="chip chip-brand ex-type-chip"
+                      :class="{ active: ex.type === t.code }"
+                      @click="setRowType(i, t.code)"
+                    >
+                      {{ t.label }}
+                    </button>
+                  </div>
+                  <button
+                    v-if="exercises.length > 1"
+                    type="button"
+                    class="ex-del"
+                    :aria-label="`移除第 ${i + 1} 项运动`"
+                    title="移除这项运动"
+                    @click="removeExercise(i)"
+                  >
+                    <AppIcon name="trash" :size="14" />
+                  </button>
+                </div>
+                <div v-if="ex.type === 'other'" class="type-custom-row">
+                  <input
+                    class="field type-custom-input"
+                    type="text"
+                    maxlength="12"
+                    :value="ex.typeCustom"
+                    placeholder="具体项目（选填）：如 游泳 / 瑜伽 / 爬山"
+                    :aria-label="`第 ${i + 1} 项运动名称`"
+                    @input="onCustomInput(i, $event)"
+                  />
+                  <span class="tiny muted">{{ ex.typeCustom.length }} / 12</span>
+                </div>
+                <div class="ex-dur-row">
+                  <span class="tiny muted">时长</span>
+                  <div class="stepper">
+                    <button type="button" aria-label="减少 1 分钟" @click="stepRowDuration(i, -1)"><AppIcon name="minus" :size="16" /></button>
+                    <input
+                      class="dur-input"
+                      type="number"
+                      min="1"
+                      max="600"
+                      inputmode="numeric"
+                      :value="ex.durationMin"
+                      :aria-label="`第 ${i + 1} 项运动时长（分钟）`"
+                      @input="onDurInput(i, $event)"
+                      @blur="clampRowDuration(i)"
+                    />
+                    <span class="dur-unit">分钟</span>
+                    <button type="button" aria-label="增加 1 分钟" @click="stepRowDuration(i, 1)"><AppIcon name="plus" :size="16" /></button>
+                  </div>
+                </div>
+              </div>
             </div>
+            <button type="button" class="ex-add" :disabled="exercises.length >= MAX_EXERCISES" @click="addExercise()">
+              <AppIcon name="plus" :size="14" />
+              添加一项运动
+              <small v-if="exercises.length >= MAX_EXERCISES">已达上限 {{ MAX_EXERCISES }} 项</small>
+            </button>
             <div class="sport-row">
               <span class="sport-label">常用运动</span>
               <div class="sport-chips">
@@ -467,7 +612,8 @@ onBeforeUnmount(() => {
                   type="button"
                   class="sport-chip"
                   :class="{ active: isSportActive(s) }"
-                  @click="applySport(s)"
+                  :title="`添加「${s.label}」${s.durationMin} 分钟`"
+                  @click="addExercise(s)"
                 >
                   {{ s.label }}
                   <small>{{ s.durationMin }}′</small>
@@ -477,31 +623,10 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="block">
-            <div class="row between">
-              <span class="block-label" style="margin: 0">训练时长</span>
-              <div class="stepper">
-                <button type="button" aria-label="减少 1 分钟" @click="stepDuration(-1)"><AppIcon name="minus" :size="16" /></button>
-                <input
-                  v-model.number="duration"
-                  class="dur-input"
-                  type="number"
-                  min="1"
-                  max="600"
-                  inputmode="numeric"
-                  aria-label="训练时长（分钟）"
-                  @blur="clampDuration"
-                />
-                <span class="dur-unit">分钟</span>
-                <button type="button" aria-label="增加 1 分钟" @click="stepDuration(1)"><AppIcon name="plus" :size="16" /></button>
-              </div>
-            </div>
-          </div>
-
-          <div class="block">
             <div class="cal-line">
               <div class="col">
                 <span class="block-label" style="margin: 0">消耗</span>
-                <span class="tiny muted">未手填按「时长 × 强度系数」估算：约 <b class="est-cal"><CountUp :value="estCalories" :duration="260" /></b> 千卡（{{ activeTypeLabel }} {{ factor }} 千卡/分钟）</span>
+                <span class="tiny muted">未手填按「每项时长 × 强度系数」估算：约 <b class="est-cal"><CountUp :value="estCalories" :duration="260" /></b> 千卡（{{ factorHint }}）</span>
               </div>
               <div class="cal-input-wrap">
                 <input v-model="caloriesInput" class="field cal-input" type="number" min="0" max="5000" inputmode="numeric" placeholder="选填" aria-label="消耗（千卡）" />
@@ -1527,5 +1652,147 @@ onBeforeUnmount(() => {
 
 .sheet-actions .btn .spinner {
   margin-right: 6px;
+}
+
+/* ---------- v5.0 多项运动 ---------- */
+.ex-total {
+  color: var(--ink);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.ex-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ex-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 10px 9px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: var(--bg-2);
+  animation: ex-in 0.26s cubic-bezier(0.2, 1.1, 0.4, 1) both;
+}
+
+@keyframes ex-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.ex-row-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.ex-idx {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  border-radius: 50%;
+  background: var(--brand);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.ex-types {
+  flex: 1;
+  min-width: 0;
+  gap: 6px;
+}
+
+.ex-type-chip {
+  height: 28px;
+  padding: 0 11px;
+  font-size: 12.5px;
+}
+
+.ex-del {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-left: auto;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  color: var(--ink-3);
+  background: transparent;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.ex-del:hover {
+  background: #ffe9e9;
+  color: var(--danger, #e01f3f);
+}
+
+.ex-dur-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-left: 30px;
+}
+
+.ex-add {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  align-self: stretch;
+  height: 36px;
+  margin-top: 2px;
+  border-radius: 12px;
+  border: 1px dashed #ffb9ae;
+  background: #fff8f6;
+  color: var(--brand-dark);
+  font-size: 13px;
+  font-weight: 600;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.ex-add small {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--ink-3);
+}
+
+.ex-add:hover:not(:disabled) {
+  background: var(--brand-soft);
+  border-color: var(--brand);
+}
+
+.ex-add:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.ex-add:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.ex-row .type-custom-row {
+  padding-left: 30px;
+}
+
+@media (max-width: 360px) {
+  .ex-type-chip {
+    padding: 0 9px;
+    font-size: 12px;
+  }
 }
 </style>
